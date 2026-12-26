@@ -7,7 +7,6 @@ struct UpdateView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var service = UpdateService.shared
     @State private var sharing: UpdateShareItem?
-    @State private var copyMessage: String?
 
     var body: some View {
         Form {
@@ -32,12 +31,12 @@ struct UpdateView: View {
             if let manifest = service.manifest {
                 Section {
                     LabeledContent("版本", value: service.manifestIsBeta ? "\(manifest.version)（\(manifest.build) · Beta）" : "\(manifest.version)（\(manifest.build)）")
-                    LabeledContent("系统要求", value: "iOS \(manifest.minimumOSVersion) 及以上")
+                    LabeledContent("系统要求", value: "macOS \(manifest.minimumOSVersion) 及以上")
                     LabeledContent("安装包", value: ByteCountFormatter.string(fromByteCount: Int64(manifest.size), countStyle: .file))
                     if let date = UpdateRules.publicationDate(manifest.publishedAt) { LabeledContent("发布于", value: date.formatted(date: .abbreviated, time: .omitted)) }
                     ForEach(Array(manifest.releaseNotes.enumerated()), id: \.offset) { _, note in Text(note).font(.subheadline) }
                     if service.canDownload {
-                        Button { service.download() } label: { Label("下载并校验 IPA", systemImage: "arrow.down.circle") }
+                        Button { service.download() } label: { Label("下载并校验安装包", systemImage: "arrow.down.circle") }
                             .accessibilityIdentifier("updates.download")
                     }
                     if service.phase == .downloading {
@@ -50,40 +49,19 @@ struct UpdateView: View {
                     }
                     if let file = service.verifiedFile {
                         Label("大小与 SHA-256 校验通过", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
-                        Button { sharing = UpdateShareItem(file: file) } label: { Label("导出 IPA 到全能签", systemImage: "square.and.arrow.up") }
+                        Button { sharing = UpdateShareItem(file: file) } label: { Label("导出安装包", systemImage: "square.and.arrow.up") }
                             .accessibilityIdentifier("updates.export")
                         Button("清理已下载的安装包", role: .destructive) { service.discardFile() }
                     }
                 } header: { Text("更新内容") } footer: {
-                    Text("此安装包未签名。导出后需使用你自己的签名在全能签中签名，再安装。若分享列表没有全能签，可先存储到“文件”再导入。")
+                    Text("此安装包未签名，导出后自行处理。")
                 }
             }
 
-            Section {
-                ForEach([UpdateRoute.github, .ghProxy, .ghfast]) { route in
-                    Button {
-                        UIPasteboard.general.string = route.sourceURL.absoluteString
-                        copyMessage = "已复制\(route.title)软件源地址，可在全能签中手动添加。"
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("复制\(route.title)源")
-                                Text(route.sourceURL.absoluteString).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
-                            }
-                            Spacer(minLength: 4); Image(systemName: "doc.on.doc")
-                        }
-                    }.accessibilityIdentifier("updates.copy.\(route.rawValue)")
-                }
-            } header: { Text("全能签软件源") } footer: {
-                Text("复制地址后在全能签的软件源管理中添加。软件源与应用内下载都需要由你自行签名安装。")
-            }
         }
         .scrollContentBackground(.hidden).appBackground(model.appearance).tint(model.appearance.accent)
         .navigationTitle("检查更新").navigationBarTitleDisplayMode(.inline).secondaryPage()
         .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
-        .alert("软件源", isPresented: Binding(get: { copyMessage != nil }, set: { if !$0 { copyMessage = nil } })) {
-            Button("好") { copyMessage = nil }
-        } message: { Text(copyMessage ?? "") }
         .onChange(of: scenePhase) { phase in if phase == .background { service.cancel() } }
         .onDisappear { service.cancel() }
     }

@@ -1,3 +1,5 @@
+> **分支说明**：本仓库是 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 Mac Catalyst 修改版（keance1/hongguo-mac）。以下内容为上游工程约定，测试与工程规范继续适用；其中涉及 iOS 签名打包、全能签源与 OOIUa 账号的发布条目仅作上游参考，Mac 版发布以 README「更新清单」与 `distribution/README.md` 为准。
+
 # 项目记忆
 
 ## 用户已确认的交付方式

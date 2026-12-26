@@ -7,12 +7,46 @@ struct HongguoApp: App {
     @UIApplicationDelegateAdaptor(HongguoAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
     @StateObject private var library = LibraryStore.shared
+    @ObservedObject private var keyRouter = PlaybackKeyRouter.shared
     /// The default cache is small; covers are preloaded into it, and are about 50 KB each.
     init() {
         URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
         UNUserNotificationCenter.current().delegate = LocalReservations.shared
     }
-    var body: some Scene { WindowGroup { RootView().environmentObject(model).environmentObject(library) } }
+    var body: some Scene {
+        WindowGroup { RootView().environmentObject(model).environmentObject(library) }
+        #if targetEnvironment(macCatalyst)
+        .commands { playbackCommands }
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    /// Bare arrow keys only reach the app as menu commands; SwiftUI owns the menu bar here.
+    @CommandsBuilder private var playbackCommands: some Commands {
+        CommandMenu("播放控制") {
+            Button("上一集") { keyRouter.step(-1) }
+                .keyboardShortcut(.upArrow, modifiers: .option)
+            Button("下一集") { keyRouter.step(1) }
+                .keyboardShortcut(.downArrow, modifiers: .option)
+            Button("快退 3 秒") { keyRouter.skip(-1) }
+                .keyboardShortcut(.leftArrow, modifiers: .option)
+                .disabled(!keyRouter.playbackActive)
+            Button("快进 3 秒") { keyRouter.skip(1) }
+                .keyboardShortcut(.rightArrow, modifiers: .option)
+                .disabled(!keyRouter.playbackActive)
+            Button("暂停 / 播放") { keyRouter.togglePlay() }
+                .keyboardShortcut(.space, modifiers: .option)
+                .disabled(!keyRouter.playbackActive)
+            Button("收藏本集") { keyRouter.toggleFavorite() }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(!keyRouter.playbackActive)
+            Divider()
+            Button("播放当前视频") { keyRouter.playFromFeed() }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(keyRouter.playbackActive)
+        }
+    }
+    #endif
 }
 
 struct RootView: View {
@@ -139,3 +173,71 @@ private struct LaunchUpdatePrompt: ViewModifier {
             }
     }
 }
+
+
+
+/// Menu commands fire with no view in scope, so both screens hand their handlers here.
+@MainActor
+final class PlaybackKeyRouter: ObservableObject {
+    static let shared = PlaybackKeyRouter()
+
+    var playbackStep: ((Int) -> Void)?
+    var playbackSkip: ((Int, Double) -> Void)?
+    var playbackToggle: (() -> Void)?
+    var playbackFavorite: (() -> Void)?
+
+    /// The feed pages from view-local state, so it reacts to these ticks instead of a captured closure.
+    @Published private(set) var feedTick = 0
+    @Published private(set) var feedDirection = 0
+    /// 首页按 ⌘↩ 播放当前这条视频；用计数触发，免得闭包captured住旧的 current。
+    @Published private(set) var feedPlayTick = 0
+    /// 播放页在场时左右键才有意义；首页只看上下翻视频。
+    @Published private(set) var playbackActive = false
+
+    private var lastDirection = 0
+    private var lastEvent: TimeInterval = 0
+    private var lastStep: TimeInterval = 0
+
+    func step(_ direction: Int) {
+        if let playbackStep {
+            playbackStep(direction)
+        } else {
+            feedDirection = direction
+            feedTick &+= 1
+        }
+    }
+
+    /// A tap skips three seconds; a held key repeats and every repeat steps ten.
+    func skip(_ direction: Int) {
+        guard let playbackSkip else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let holding = lastDirection == direction && now - lastEvent < 0.6
+        lastDirection = direction
+        lastEvent = now
+        if holding, now - lastStep < 0.4 { return }
+        lastStep = now
+        playbackSkip(direction, holding ? 10 : 3)
+    }
+
+    func activatePlayback(step: @escaping (Int) -> Void, skip: @escaping (Int, Double) -> Void,
+                          toggle: @escaping () -> Void, favorite: @escaping () -> Void) {
+        playbackStep = step
+        playbackSkip = skip
+        playbackToggle = toggle
+        playbackFavorite = favorite
+        playbackActive = true
+    }
+
+    func togglePlay() { playbackToggle?() }
+    func toggleFavorite() { playbackFavorite?() }
+    func playFromFeed() { feedPlayTick &+= 1 }
+
+    func clearPlayback() {
+        playbackStep = nil
+        playbackSkip = nil
+        playbackToggle = nil
+        playbackFavorite = nil
+        playbackActive = false
+    }
+}
+

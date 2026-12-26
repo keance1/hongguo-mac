@@ -157,24 +157,23 @@ struct PlayerMoreSheet: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                switch subview {
-                case .main:
-                    mainContent
-                case .timer:
-                    timerContent
-                case .timerCustom:
-                    timerCustomContent
-                case .danmaku:
-                    danmakuContent
-                }
+        VStack(alignment: .leading, spacing: 14) {
+            switch subview {
+            case .main:
+                mainContent
+            case .timer:
+                timerContent
+            case .timerCustom:
+                timerCustomContent
+            case .danmaku:
+                danmakuContent
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 22)
         }
-        .background(sheetBG.ignoresSafeArea())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 22)
+        .background(Color.clear)
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("player.moreSheet")
     }
@@ -195,15 +194,6 @@ struct PlayerMoreSheet: View {
                     .background(Color.white.opacity(0.08), in: Capsule())
                     .lineLimit(1)
                 Spacer()
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("关闭更多设置")
             }
 
             // 3x2 Control-Center Pill Grid
@@ -744,14 +734,10 @@ struct PlayerMoreSheet: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                 Spacer()
-                Button("完成", action: onDismiss)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.75))
-                    .buttonStyle(.plain)
             }
             .padding(.bottom, 2)
 
-            DanmakuSettingsPanel(model: model)
+            DanmakuSettingsPanel(model: model, scrolls: false)
         }
     }
 }

@@ -34,6 +34,8 @@ struct PlayerScreen: View {
     @State private var slideCompletionTask: Task<Void, Never>?
     /// 清屏: only the picture remains until a tap brings the controls back.
     @State private var cleanScreen = false
+    /// 每次鼠标移动都递增，静止计时据此从最后一次动作重新计时。
+    @State private var pointerTick = 0
     /// 竖屏沉浸: hides top status bar in portrait (pinch-out to enter, pinch-in to exit); stays active across episode swipes.
     @State private var portraitImmersive: Bool
     @State private var landscape = false
@@ -57,10 +59,8 @@ struct PlayerScreen: View {
     private var chromeHidden: Bool { touchLocked || cleanScreen || session.holding }
     private var playerPanelOpen: Bool { episodesVisible || speedsVisible || danmakuVisible || commentsVisible || detailVisible || moreVisible }
     private var usingLevelControl: Bool { openLevel != nil || touchingLevel != nil }
-    private var showLevelControls: Bool {
-        landscape && scenePhase == .active && !chromeHidden && !playerPanelOpen && !surface.pipActive && !surface.pipStarting
-            && !session.scrubbing && !verticalGestureActive && !dragging && !sliding
-    }
+    /// Mac 上没有可写的屏幕亮度，音量也有系统按键，这两个按钮在桌面上没有意义。
+    private var showLevelControls: Bool { false }
     private var canDragEpisode: Bool {
         scenePhase == .active && !touchLocked && !playerPanelOpen && !usingLevelControl && !surface.pipActive && !surface.pipStarting && !session.scrubbing
     }
@@ -122,12 +122,46 @@ struct PlayerScreen: View {
                                commit: session.setSpeed)
         }
         .preferredColorScheme(.dark)
-            .statusBarHidden(landscape || portraitImmersive)
+            #if targetEnvironment(macCatalyst)
+            .onAppear {
+                PlaybackKeyRouter.shared.activatePlayback(
+                    step: { direction in
+                        revealChrome()
+                        if direction > 0 { session.next() } else { session.previous() }
+                    },
+                    skip: { direction, seconds in
+                        revealChrome()
+                        session.skip(by: Double(direction) * seconds)
+                    },
+                    toggle: {
+                        revealChrome()
+                        session.toggle()
+                    },
+                    favorite: {
+                        revealChrome()
+                        model.toggleFavorite(session.detail.drama)
+                    }
+                )
+            }
+            .onDisappear { PlaybackKeyRouter.shared.clearPlayback() }
+            #endif
+            .statusBarHidden(true)   // Catalyst 上顶部的「时间 + 电池」状态栏，播放页一律不显示
             .persistentSystemOverlays(landscape && chromeHidden ? .hidden : .automatic)
-            .sheet(isPresented: $episodesVisible, onDismiss: startPendingSeason) { episodeSheet }
-            .sheet(isPresented: $danmakuVisible) { danmakuSheet }
-            .sheet(isPresented: $moreVisible) { moreSheet }
-            .sheet(isPresented: $detailVisible, onDismiss: detailClosed) { detailSheet }
+            .overlay {
+                ZStack {
+                    PlayerPanelShell(isPresented: $moreVisible, anchor: .topTrailing,
+                                     preferredHeight: morePanelHeight) { moreSheet }
+                    PlayerPanelShell(isPresented: $episodesVisible, anchor: .bottomTrailing,
+                                     title: session.detail.episodeCountLabel("全部"), maxHeightRatio: 0.5,
+                                     scrolling: true) { episodeSheet }
+                    PlayerPanelShell(isPresented: $danmakuVisible, anchor: .bottomTrailing,
+                                     title: "弹幕设置", preferredHeight: 415) { danmakuSheet }
+                    PlayerPanelShell(isPresented: $detailVisible, anchor: .topLeading,
+                                     maxHeightRatio: 0.85, maxWidth: 620, scrolling: true) { detailSheet }
+                }
+            }
+            .onChange(of: episodesVisible) { visible in if !visible { startPendingSeason() } }
+            .onChange(of: detailVisible) { visible in if !visible { detailClosed() } }
             .task {
                 session.setSceneActive(scenePhase == .active)
                 surface.bind(session)
@@ -154,7 +188,7 @@ struct PlayerScreen: View {
             .onChange(of: landscape) { _ in
                 speedsVisible = false
                 dragCancelled()
-                cleanScreen = false
+                setChrome(false)
                 clearLandscapeGestureHud()
             }
             .onChange(of: canDragEpisode) { allowed in if !allowed { dragCancelled() } }
@@ -164,7 +198,7 @@ struct PlayerScreen: View {
                 openLevel = nil
                 touchingLevel = nil
             }
-            .onChange(of: touchLocked) { _ in cleanScreen = false; session.endHold(); clearLandscapeGestureHud() }
+            .onChange(of: touchLocked) { _ in setChrome(false); session.endHold(); clearLandscapeGestureHud() }
             .task(id: loadingPhase) { [phase = loadingPhase] in
                 guard session.switchedEpisode || session.seamlessTransition else { return }
                 try? await Task.sleep(for: .milliseconds(300))
@@ -176,12 +210,13 @@ struct PlayerScreen: View {
                 dragCancelled()
                 if seekDragStart != nil { seekDragCancelled(); seekDragAbandoned = true }
             }
-            // In full screen the controls step aside after a few seconds of playback.
+            // 横屏播放中，鼠标静止 2 秒就把控制层收起来；一动鼠标（pointerTick 变化）就重新计时。
             .task(id: autoHideKey) {
                 guard landscape, !touchLocked, !cleanScreen, !voiceOver, !switchControl, session.isPlaying,
                       !session.scrubbing, !verticalGestureActive, !dragging, !sliding, !playerPanelOpen, !usingLevelControl else { return }
-                try? await Task.sleep(for: .seconds(4))
-                if !Task.isCancelled { cleanScreen = true }
+                try? await Task.sleep(for: .seconds(2))
+                // 计时期间如果暂停了，就不再收起来：暂停时控制层要一直挂着。
+                if !Task.isCancelled, session.isPlaying { setChrome(true) }
             }
             .onChange(of: episodesVisible) { shown in if shown { session.endHold(); clearLandscapeGestureHud() } }
             .onChange(of: speedsVisible) { shown in
@@ -202,10 +237,10 @@ struct PlayerScreen: View {
                 }
             }
             // Anything the viewer has to act on brings the controls back: an error, the end of the last episode, a pause they did not ask for.
-            .onChange(of: session.error) { error in if error != nil { cleanScreen = false } }
-            .onChange(of: session.endMessage) { message in if message != nil { cleanScreen = false } }
+            .onChange(of: session.error) { error in if error != nil { setChrome(false) } }
+            .onChange(of: session.endMessage) { message in if message != nil { setChrome(false) } }
             .onChange(of: session.isPlaying) { playing in
-                if !playing, !session.buffering, !session.preparing, session.rendered, !dragging, !sliding { cleanScreen = false }
+                if !playing, !session.buffering, !session.preparing, session.rendered, !dragging, !sliding { setChrome(false) }
             }
     }
 
@@ -313,10 +348,6 @@ struct PlayerScreen: View {
                 }
             }.zIndex(2)
                 .allowsHitTesting(!sliding && !touchLocked).accessibilityHidden(touchLocked)
-            if !surface.pipActive, touchLocked || (landscape && !chromeHidden && openLevel == nil) {
-                PlayerTouchLock(locked: touchLocked, alwaysShow: voiceOver || switchControl, onToggle: toggleTouchLock)
-                    .zIndex(3)
-            }
             chrome { playerActions }
                 .padding(.trailing, landscape && geometry.size.height < 312 ? 68 : 12)
                 .padding(.bottom, landscape ? 96 : 114)
@@ -325,35 +356,7 @@ struct PlayerScreen: View {
                 .allowsHitTesting(!sliding && !touchLocked && openLevel == nil)
                 .accessibilityHidden(touchLocked || openLevel != nil)
                 .zIndex(2.2)
-            if showLevelControls {
-                levelControls(in: geometry.size).zIndex(4)
-            }
         }
-        .animation(.easeOut(duration: 0.18), value: chromeHidden)
-    }
-
-    private func levelControls(in size: CGSize) -> some View {
-        // Keep the buttons above the lock and action rail, with room for the slider above the seek bar.
-        let top = max(58, min(size.height / 2 - 80, size.height - 255))
-        let height = min(164, max(104, size.height - top - 96))
-        return ZStack(alignment: .top) {
-            if openLevel != nil {
-                Color.clear.contentShape(Rectangle()).ignoresSafeArea()
-                    .onTapGesture { if touchingLevel == nil { openLevel = nil } }
-                    .accessibilityHidden(true)
-            }
-            HStack(spacing: 0) {
-                PlayerLevelButton(kind: .brightness, volume: volumeController, height: height,
-                                  selection: $openLevel, touching: $touchingLevel)
-                Spacer(minLength: 0)
-                PlayerLevelButton(kind: .volume, volume: volumeController, height: height,
-                                  selection: $openLevel, touching: $touchingLevel)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, top)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityAction(.escape) { openLevel = nil }
     }
 
     private func updatePlaybackBounds(_ size: CGSize) {
@@ -368,7 +371,9 @@ struct PlayerScreen: View {
             canSeek: session.player != nil && session.rendered && session.duration > 0 && session.error == nil,
             gestureSettings: model.playerGestures,
             tap: videoTapped,
-            doubleTap: videoDoubleTapped,
+            pointerEntered: revealChrome,
+            pointerMoved: revealChrome,
+            pointerExited: hideChromeForPointerExit,
             holdBegan: { seekDragAbandoned = false; session.beginHold() },
             holdEnded: session.endHold,
             dragChanged: dragChanged,
@@ -382,6 +387,10 @@ struct PlayerScreen: View {
                 guard !landscape, !touchLocked, !surface.pipActive else { return }
                 if direction > 0 { session.next() } else if direction < 0 { session.previous() }
             },
+            wheelEpisodeDirection: { direction in
+                guard !touchLocked, !surface.pipActive else { return }
+                if direction > 0 { session.next() } else if direction < 0 { session.previous() }
+            },
             landscapeVerticalBegan: landscapeVerticalBegan,
             landscapeVerticalChanged: landscapeVerticalChanged,
             landscapeVerticalEnded: landscapeVerticalEnded,
@@ -392,12 +401,12 @@ struct PlayerScreen: View {
                     if expand {
                         let entering = !portraitImmersive || !cleanScreen
                         portraitImmersive = true
-                        cleanScreen = true
+                        setChrome(true)
                         if entering { session.showNotice("已进入竖屏沉浸，双指捏合退出") }
                     } else {
                         let wasImmersive = portraitImmersive
                         portraitImmersive = false
-                        cleanScreen = false
+                        setChrome(false)
                         if wasImmersive { session.showNotice("已退出竖屏沉浸") }
                     }
                 }
@@ -405,15 +414,34 @@ struct PlayerScreen: View {
         )
         .accessibilityElement().accessibilityLabel("视频画面").accessibilityHint(videoGestureHint).accessibilityAddTraits(.isButton)
         .accessibilityAction { session.toggle() }
-        .accessibilityAction(named: cleanScreen ? "退出清屏" : "清屏播放") { cleanScreen.toggle() }
+        .accessibilityAction(named: cleanScreen ? "退出清屏" : "清屏播放") { setChrome(!cleanScreen) }
         .accessibilityAction(named: "下一集") { session.next() }
         .accessibilityAction(named: "上一集") { session.previous() }
     }
 
-    /// A tap toggles controls and a double tap anywhere pauses or resumes.
-    private func videoTapped(at fraction: CGFloat) { cleanScreen.toggle() }
+    /// 单击：清屏态只把控制层唤回来，正常态直接暂停/播放（显隐交给悬停，互不抢）。
+    private func videoTapped(at fraction: CGFloat) {
+        if cleanScreen { setChrome(false) } else { session.toggle() }
+    }
 
-    private func videoDoubleTapped(at fraction: CGFloat) { if session.player != nil { session.toggle() } }
+    /// 鼠标悬停或键盘动作都要立刻把控制层拉回来，并从这一刻重新开始算静止。
+    private func revealChrome() {
+        pointerTick &+= 1
+        if cleanScreen { setChrome(false) }
+    }
+
+    /// 控制层显隐统一走这里：出现快一点（0.14s easeOut），收起稍缓（0.20s easeIn）。
+    private func setChrome(_ hidden: Bool) {
+        guard cleanScreen != hidden else { return }
+        withAnimation(hidden ? .easeIn(duration: 0.2) : .easeOut(duration: 0.14)) { cleanScreen = hidden }
+    }
+
+    /// 指针离开窗口就立刻收起，不等那 2 秒。
+    private func hideChromeForPointerExit() {
+        guard landscape, !touchLocked, scenePhase == .active,
+              !playerPanelOpen, !usingLevelControl, !dragging, !sliding, !session.scrubbing else { return }
+        if !cleanScreen { setChrome(true) }
+    }
 
     // Hold until 2×, then drag sideways to move the progress: the 2× ends, the time shows in the middle and the jump
     // happens on release. Direct landscape seeks share the same preview and commit on release.
@@ -547,10 +575,10 @@ struct PlayerScreen: View {
 
     private var videoGestureHint: String {
         let action = session.isPlaying ? "暂停" : "继续播放"
-        return "双击" + action + "，可通过辅助功能操作切换上一集或下一集"
+        return "空格或辅助功能操作可" + action + "，方向键切换上一集或下一集"
     }
 
-    private var autoHideKey: String { "\(landscape)-\(cleanScreen)-\(session.isPlaying)-\(session.scrubbing)-\(verticalGestureActive)-\(dragging || sliding)-\(playerPanelOpen)-\(usingLevelControl)-\(touchLocked)-\(voiceOver || switchControl)" }
+    private var autoHideKey: String { "\(landscape)-\(cleanScreen)-\(pointerTick)-\(session.isPlaying)-\(session.scrubbing)-\(verticalGestureActive)-\(dragging || sliding)-\(playerPanelOpen)-\(usingLevelControl)-\(touchLocked)-\(voiceOver || switchControl)" }
 
     private func toggleTouchLock() {
         let current = InterfaceOrientationLock.mask
@@ -789,7 +817,6 @@ struct PlayerScreen: View {
                     Text("第 \(visibleEpisode.index) 集 / \(session.detail.episodeCountLabel())").font(.caption).foregroundStyle(.white.opacity(0.7))
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }.accessibilityLabel("\(session.detail.drama.title)，第 \(visibleEpisode.index) 集").accessibilityHint("打开短剧详情").accessibilityIdentifier("player.dramaTitle")
-            PlayerSystemStatusView()
             landscapeQuality
             if surface.pipPossible {
                 Button { if surface.pipActive { surface.stopPictureInPicture() } else { surface.startPictureInPicture() } } label: { Image(systemName: surface.pipActive ? "pip.exit" : "pip.enter").font(.title3).frame(width: 40, height: 44) }.accessibilityLabel(surface.pipActive ? "退出小窗" : "小窗播放").accessibilityIdentifier("player.pip")
@@ -1021,20 +1048,17 @@ struct PlayerScreen: View {
     }
 
     private var episodeSheet: some View {
-        NavigationStack {
-            EpisodeSelectionGrid(model: model, detail: session.detail, selected: session.index,
-                                 inPlayer: true, offlineOnly: session.offlineOnly, selectSeason: { detail in
-                pendingSeason = SeasonPlayback(detail: detail, owner: account.playbackToken)
-                episodesVisible = false
-            }) { index in
-                episodesVisible = false
-                if index != session.index { session.go(to: index) }
-                else if session.error != nil { session.retry() }
-            }
-            .navigationTitle(session.detail.episodeCountLabel("全部"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { episodesVisible = false } } }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible).preferredColorScheme(.dark)
+        EpisodeSelectionGrid(model: model, detail: session.detail, selected: session.index,
+                             inPlayer: true, offlineOnly: session.offlineOnly, scrolls: false,
+                             selectSeason: { detail in
+            pendingSeason = SeasonPlayback(detail: detail, owner: account.playbackToken)
+            episodesVisible = false
+        }) { index in
+            episodesVisible = false
+            if index != session.index { session.go(to: index) }
+            else if session.error != nil { session.retry() }
+        }
+        .preferredColorScheme(.dark)
     }
 
     private func commentsPanel(side: Bool) -> some View {
@@ -1050,9 +1074,7 @@ struct PlayerScreen: View {
     private var detailSheet: some View {
         NavigationStack {
             DetailView(drama: session.detail.drama)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detailVisible = false } } }
         }.environment(\.colorScheme, session.app.isDark ? .dark : .light).preferredColorScheme(session.app.isDark ? .dark : .light)
-        .presentationDragIndicator(.visible)
     }
 
     private var moreSheet: some View {
@@ -1071,16 +1093,16 @@ struct PlayerScreen: View {
             },
             onCleanScreen: {
                 if landscape {
-                    cleanScreen = true
+                    setChrome(true)
                 } else {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         if portraitImmersive {
                             portraitImmersive = false
-                            cleanScreen = false
+                            setChrome(false)
                             session.showNotice("已退出竖屏沉浸")
                         } else {
                             portraitImmersive = true
-                            cleanScreen = true
+                            setChrome(true)
                             session.showNotice("已进入竖屏沉浸，双指捏合退出")
                         }
                     }
@@ -1088,16 +1110,13 @@ struct PlayerScreen: View {
             },
             onDismiss: { moreVisible = false }
         )
-        .presentationDetents([.height(moreSubview == .main || moreSubview == .timer ? 500 : 410), .large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(.dark)
     }
 
+    /// 足够高，主页面和定时页不用滚动就能看全；内容更少时浮层会自己贴内容。
+    private var morePanelHeight: CGFloat { 780 }
+
     private var danmakuSheet: some View {
-        NavigationStack { DanmakuSettingsPanel(model: session.app)
-            .navigationTitle("弹幕设置").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { danmakuVisible = false } } }
-        }.presentationDetents([.height(415), .large]).presentationDragIndicator(.visible).preferredColorScheme(.dark)
+        DanmakuSettingsPanel(model: session.app, scrolls: false).preferredColorScheme(.dark)
     }
 }
 
@@ -1177,6 +1196,7 @@ private struct EpisodeSelectionGrid: View {
     let selected: Int
     let inPlayer: Bool
     var offlineOnly = false
+    var scrolls = true
     let selectSeason: (DramaDetail) -> Void
     let select: (Int) -> Void
     @ObservedObject private var account = AccountService.shared
@@ -1186,8 +1206,7 @@ private struct EpisodeSelectionGrid: View {
         let colors = inPlayer ? AppTheme.immersive.colors(dark: true) : model.appearance
         let unselectedBackground = inPlayer ? Color.white.opacity(0.08) : colors.surface
         let baseline = model.followingEntry(for: detail.drama.id)?.baseline
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+        let grid = VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text(detail.drama.title).font(.headline).foregroundStyle(colors.ink).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1215,10 +1234,12 @@ private struct EpisodeSelectionGrid: View {
                         .episodeMarker(episode, newAfter: baseline, color: current ? .white : colors.accent)
                     }
                 }
-            }
-            .padding(20)
         }
-        .background(inPlayer ? Color(hex: 0x171719) : colors.background)
+        .padding(20)
+        return Group {
+            if scrolls { ScrollView { grid } } else { grid }
+        }
+        .background(inPlayer ? Color.clear : colors.background)
         .task(id: detail.drama.id) {
             if !offlineOnly { await loadRelatedWorks(for: detail.drama.id, into: $related) }
         }
@@ -1256,7 +1277,11 @@ private struct VideoGestureView: UIViewRepresentable {
     let gestureSettings: PlayerGestureSettings
     /// Where the tap landed across the picture, 0 at the left edge and 1 at the right.
     let tap: (CGFloat) -> Void
-    let doubleTap: (CGFloat) -> Void
+    /// 鼠标进入画面或移动时把控制层拉回来，不用点击。
+    let pointerEntered: () -> Void
+    let pointerMoved: () -> Void
+    /// 鼠标离开窗口，控制层立即收起。
+    let pointerExited: () -> Void
     let holdBegan: () -> Void
     let holdEnded: () -> Void
     let dragChanged: (CGFloat, Bool) -> Void
@@ -1268,6 +1293,8 @@ private struct VideoGestureView: UIViewRepresentable {
     let seekEnded: (CGFloat) -> Void
     let seekCancelled: () -> Void
     let portraitEpisodeDirection: (Int) -> Void
+    /// Wheel scrolling steps episodes in either layout, so it ignores the portrait-only rule.
+    let wheelEpisodeDirection: (Int) -> Void
     /// Landscape vertical swipe for brightness or volume.
     let landscapeVerticalBegan: (LandscapeGestureKind) -> Void
     let landscapeVerticalChanged: (LandscapeGestureKind, CGFloat) -> Void
@@ -1277,18 +1304,28 @@ private struct VideoGestureView: UIViewRepresentable {
     let pinched: (Bool) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UIView {
-        let view = UIView(); view.backgroundColor = .clear
+        let view = PointerHostView(); view.backgroundColor = .clear
+        view.pointerDelegate = context.coordinator
         let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:))); hold.minimumPressDuration = 0.35; hold.allowableMovement = 18; hold.delegate = context.coordinator
-        // A single tap waits for the double tap to fail (about a quarter second), so a double tap does not also toggle the controls.
-        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTapped(_:))); doubleTap.numberOfTapsRequired = 2; doubleTap.require(toFail: hold)
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))); tap.require(toFail: hold); tap.require(toFail: doubleTap)
+        // 单击直接暂停/播放，不必等双击判定失败；控制层显隐交给悬停。
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))); tap.require(toFail: hold)
         // Portrait vertical pan drives episode paging; landscape pan follows the configured action.
         // Hold and pan are mutually exclusive via delegate checks so 2× acceleration and drag gestures never overlap.
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:))); pan.maximumNumberOfTouches = 1; pan.delegate = context.coordinator
+        // Trackpad and mouse wheel scrolling arrives as scroll events, not touches, so the pan
+        // above never sees it. This one turns a vertical scroll into an episode step.
+        let wheel = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.wheeled(_:)))
+        wheel.allowedScrollTypesMask = [.discrete, .continuous]
+        wheel.delegate = context.coordinator
+        wheel.cancelsTouchesInView = false
+        pan.allowedScrollTypesMask = []
         let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinchChanged(_:)))
         context.coordinator.holdRecognizer = hold
         context.coordinator.panRecognizer = pan
-        let recognizers: [UIGestureRecognizer] = [hold, doubleTap, tap, pan, pinch]
+        context.coordinator.wheelRecognizer = wheel
+        let hover = UIHoverGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hovered(_:)))
+        hover.cancelsTouchesInView = false
+        let recognizers: [UIGestureRecognizer] = [hold, tap, pan, pinch, wheel, hover]
         recognizers.forEach { $0.isEnabled = enabled; view.addGestureRecognizer($0) }
         return view
     }
@@ -1299,10 +1336,13 @@ private struct VideoGestureView: UIViewRepresentable {
     /// Only the session is told: this runs while SwiftUI tears the player screen down, and writing the screen's
     /// `@State` from here aborts on iOS 18 as an exclusive-access conflict (issue #6). The session's stop covers the rest.
     static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) { coordinator.parent.holdEnded() }
-    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
         var parent: VideoGestureView
         weak var holdRecognizer: UILongPressGestureRecognizer?
         weak var panRecognizer: UIPanGestureRecognizer?
+        weak var wheelRecognizer: UIPanGestureRecognizer?
+        private var wheelConsumed = true
+        private var lastWheelStep: TimeInterval = 0
         private var pinchDecided = false
         /// Where the finger was when the hold began, then where the seek began once it moved past the threshold.
         private var holdAnchorX: CGFloat?
@@ -1317,7 +1357,25 @@ private struct VideoGestureView: UIViewRepresentable {
             parent.pinched(gesture.scale > 1)
         }
         @objc func tapped(_ gesture: UITapGestureRecognizer) { if let x = fraction(gesture) { parent.tap(x) } }
-        @objc func doubleTapped(_ gesture: UITapGestureRecognizer) { if let x = fraction(gesture) { parent.doubleTap(x) } }
+        /// 悬停事件约每 25ms 一次，压到 200ms：静止判定精度够用，也免得播放页反复重算。
+        private var lastPointerReveal: TimeInterval = 0
+        private func notePointerMovement() {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastPointerReveal > 0.2 else { return }
+            lastPointerReveal = now
+            parent.pointerMoved()
+        }
+        @objc func hovered(_ gesture: UIHoverGestureRecognizer) {
+            guard gesture.state == .began || gesture.state == .changed else { return }
+            notePointerMovement()
+        }
+        /// 挂在窗口上，所以指针在任意控件上移动都算，不会因为压在按钮上就断掉静止计时。
+        func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest, defaultRegion: UIPointerRegion) -> UIPointerRegion? {
+            notePointerMovement()
+            return defaultRegion
+        }
+        func pointerInteraction(_ interaction: UIPointerInteraction, didEnter region: UIPointerRegion) { parent.pointerEntered() }
+        func pointerInteraction(_ interaction: UIPointerInteraction, willExit region: UIPointerRegion, animator: UIPointerInteractionAnimating) { parent.pointerExited() }
         private func fraction(_ gesture: UIGestureRecognizer) -> CGFloat? {
             guard let view = gesture.view, view.bounds.width > 0 else { return nil }
             return gesture.location(in: view).x / view.bounds.width
@@ -1350,6 +1408,29 @@ private struct VideoGestureView: UIViewRepresentable {
             }
         }
         static let seekThreshold: CGFloat = 10
+        /// A vertical scroll from a mouse wheel or trackpad steps one episode, never more.
+        @objc func wheeled(_ gesture: UIPanGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            switch gesture.state {
+            case .began:
+                wheelConsumed = false
+                gesture.setTranslation(.zero, in: view)
+            case .changed, .ended:
+                guard !wheelConsumed else { return }
+                let travel = gesture.translation(in: view).y
+                guard abs(travel) >= 48 else { return }
+                // One notch can arrive as several gestures; a cooldown keeps it to a single step.
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - lastWheelStep >= 0.45 else { return }
+                lastWheelStep = now
+                wheelConsumed = true
+                UISelectionFeedbackGenerator().selectionChanged()
+                parent.wheelEpisodeDirection(travel < 0 ? 1 : -1)
+            default:
+                break
+            }
+        }
+
         @objc func panned(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
             if let kind = activeLandscapeKind {
@@ -1436,7 +1517,17 @@ private struct VideoGestureView: UIViewRepresentable {
             default: break
             }
         }
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gesture === wheelRecognizer { return false }
+            return true
+        }
+
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === wheelRecognizer {
+                // A wide window puts the player in its landscape layout while the content is
+                // still a portrait short drama, so the wheel steps episodes either way.
+                return parent.enabled
+            }
             if gestureRecognizer === holdRecognizer {
                 return (panRecognizer?.state ?? .possible) == .possible
             }
@@ -1576,4 +1667,133 @@ private extension View {
         background(Color(hex: 0x25292E).opacity(0.66), in: Capsule())
             .overlay(Capsule().stroke(Color.white.opacity(0.19), lineWidth: 1))
     }
+}
+
+
+
+
+
+/// 把 UIPointerInteraction 挂到整个窗口上：指针在任意控件上移动、离开窗口都能收到，
+/// 不会因为压在按钮上就被判成"离开了画面"。
+final class PointerHostView: UIView {
+    weak var pointerDelegate: UIPointerInteractionDelegate?
+    private weak var hostWindow: UIWindow?
+    private var installed: UIPointerInteraction?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let window else {
+            if let installed { hostWindow?.removeInteraction(installed) }
+            installed = nil; hostWindow = nil
+            return
+        }
+        guard installed == nil, let pointerDelegate else { return }
+        let interaction = UIPointerInteraction(delegate: pointerDelegate)
+        window.addInteraction(interaction)
+        hostWindow = window
+        installed = interaction
+    }
+}
+
+/// 播放页统一浮层：点遮罩即关，ultraThinMaterial 采样下方画面做轻微模糊。
+private enum PlayerPanelAnchor {
+    case topLeading, topTrailing, bottomTrailing
+
+    var alignment: Alignment {
+        switch self {
+        case .topLeading: return .topLeading
+        case .topTrailing: return .topTrailing
+        case .bottomTrailing: return .bottomTrailing
+        }
+    }
+
+    var unitPoint: UnitPoint {
+        switch self {
+        case .topLeading: return .topLeading
+        case .topTrailing: return .topTrailing
+        case .bottomTrailing: return .bottomTrailing
+        }
+    }
+}
+
+/// 播放页统一浮层：贴在按钮所在的角出现，点遮罩即关，ultraThinMaterial 采样画面做轻微模糊。
+private struct PlayerPanelShell<Content: View>: View {
+    @Binding var isPresented: Bool
+    var anchor: PlayerPanelAnchor = .bottomTrailing
+    var title: String?
+    var preferredHeight: CGFloat?
+    var maxHeightRatio: CGFloat = 0.66
+    var maxWidth: CGFloat = 520
+    /// 内容可能超出上限的面板（选集、详情）才需要外层滚动；设置类面板贴内容高度。
+    var scrolling = false
+    @ViewBuilder var content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var panelTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.9, anchor: anchor.unitPoint).combined(with: .opacity)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: anchor.alignment) {
+                if isPresented {
+                    Button { isPresented = false } label: {
+                        // 遮罩不改变画面：只负责接住「点外部关闭」的点击
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .accessibilityLabel("关闭面板")
+
+                    panel(in: geo.size)
+                        .transition(panelTransition)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? .linear(duration: 0.12)
+                       : (isPresented ? .spring(response: 0.31, dampingFraction: 0.88) : .easeOut(duration: 0.16)),
+                       value: isPresented)
+        }
+        .allowsHitTesting(isPresented)
+        .accessibilityHidden(!isPresented)
+    }
+
+    private func panel(in size: CGSize) -> some View {
+        let target = min(preferredHeight ?? size.height * maxHeightRatio, max(size.height - 96, 200))
+        return VStack(spacing: 0) {
+            if let title {
+                HStack(spacing: 8) {
+                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
+            }
+            Group {
+                if scrolling {
+                    ScrollView { content() }
+                        .frame(maxHeight: target)
+                } else {
+                    // 设置类面板：只取内容自然高度，不吃高度提案
+                    content()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(width: min(size.width - 32, maxWidth))
+        .background(
+            LinearGradient(colors: [Color(hex: 0x543830).opacity(0.88), Color(hex: 0x211A20).opacity(0.94)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.70), radius: 2, x: 0, y: 1)
+        .shadow(color: .black.opacity(0.55), radius: 14, x: 0, y: 7)
+        .shadow(color: .black.opacity(0.40), radius: 34, x: 0, y: 17)
+        .padding(16)
+    }
+
 }

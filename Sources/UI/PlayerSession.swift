@@ -92,11 +92,73 @@ final class FeedPlaybackHandoff {
     }
 }
 
+/// 把当前视频尺寸暴露给外部工具（Hammerspoon 等）。
+/// 外部读 `defaults read com.ooiua.hongguo.ios playerPictureSize` 得到 "1080x1920"，
+/// 用它就能按真实画面比例调整窗口，不必截屏猜黑边。
+enum PlayerBridge {
+    private static let sizeKey = "playerPictureSize"
+    private static let stampKey = "playerPictureSizeAt"
+    private static let activeKey = "playerPictureActive"
+    private static let tokenKey = "playerPictureToken"
+    /// 同时落一份纯文本给外部工具直接读。
+    /// 外部用 `defaults read` 要 fork 一个子进程（约 8ms），0.4 秒轮一次就吃掉几个点 CPU；
+    /// 读这个文件不到 0.1ms，外部就可以放心高频轮询。
+    private static let bridgeFile = "/tmp/hongguo-player.txt"
+
+    private static func flushFile(active: Bool, size: String? = nil) {
+        var text = "0 0 " + (active ? "1" : "0")
+        if let size, case let parts = size.split(separator: "x"), parts.count == 2 {
+            text = "\(parts[0]) \(parts[1]) " + (active ? "1" : "0")
+        }
+        try? text.write(toFile: bridgeFile, atomically: true, encoding: .utf8)
+    }
+
+    static func activate(token: String) {
+        let defaults = UserDefaults.standard
+        defaults.set(token, forKey: tokenKey)
+        defaults.set(true, forKey: activeKey)
+        flushFile(active: true, size: defaults.string(forKey: sizeKey))
+    }
+
+    /// 离开播放页时无条件收工：active 置否、token 作废。
+    /// 播放页关闭有若干条路径（Esc、返回按钮、切季），只要 playback 变成 nil 就走这里，
+    /// 免得某条路径漏掉 clear 后 active 一直挂着，外部工具会误以为还在播放页。
+    static func deactivate() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: tokenKey)
+        defaults.set(false, forKey: activeKey)
+        flushFile(active: false)
+    }
+
+    /// 只有当前会话才能清：切剧时新旧会话会短暂并存，旧会话的收尾不能抹掉新会话的数据。
+    static func clear(token: String) {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: tokenKey) == token else { return }
+        defaults.removeObject(forKey: sizeKey)
+        defaults.removeObject(forKey: stampKey)
+        defaults.removeObject(forKey: tokenKey)
+        defaults.set(false, forKey: activeKey)
+        flushFile(active: false)
+    }
+
+    static func publish(_ size: CGSize, token: String) {
+        guard size.width > 0, size.height > 0 else { return }
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: tokenKey) == token else { return }
+        let width = Int(size.width.rounded()), height = Int(size.height.rounded())
+        defaults.set("\(width)x\(height)", forKey: sizeKey)
+        defaults.set(Date().timeIntervalSince1970, forKey: stampKey)
+        flushFile(active: true, size: "\(width)x\(height)")
+    }
+}
+
 @MainActor
 final class PlayerSession: ObservableObject {
     @Published private(set) var detail: DramaDetail
     let app: AppModel
     let offlineOnly: Bool
+    /// 本会话的唯一标识：切剧时新旧会话会短暂并存，靠它避免互相踩数据。
+    private let bridgeToken = UUID().uuidString
     private(set) var recordsLocalHistory: Bool
     let sleepTimer = SleepTimerController()
     @Published private(set) var index: Int
@@ -210,6 +272,7 @@ final class PlayerSession: ObservableObject {
         #endif
         onClose = request.onClose
         feedHandoff = request.feedHandoff
+        PlayerBridge.activate(token: bridgeToken)
         accountToken = AccountService.shared.playbackToken
         historyOwner = AccountService.shared.historyOwner
         sleepTimer.isActivelyPlaying = { [weak self] in
@@ -585,6 +648,7 @@ final class PlayerSession: ObservableObject {
                 Task { @MainActor in
                     guard let self, self.playID == ticket, size.width > 0, size.height > 0 else { return }
                     self.videoSize = size
+                    PlayerBridge.publish(size, token: self.bridgeToken)
                 }
             },
         ]
@@ -735,6 +799,14 @@ final class PlayerSession: ObservableObject {
         }
         position = previewPosition
         saveProgress()
+    }
+    /// Keyboard skip: positive seconds move forward, negative back. Clamped inside the episode.
+    func skip(by seconds: Double) {
+        guard rendered, duration > 0, !scrubbing, error == nil else { return }
+        let target = min(max(0, position + seconds), max(0, duration - 0.5))
+        guard abs(target - position) > 0.01 else { return }
+        previewPosition = target
+        setSeeking(false)
     }
     func next() { guard index + 1 < detail.episodes.count else { endMessage = "已到最后一集"; return }; go(to: index + 1) }
     func previous() { guard index > 0 else { endMessage = "已经是第一集"; return }; go(to: index - 1) }
@@ -888,7 +960,7 @@ final class PlayerSession: ObservableObject {
         rendered = false; endMessage = nil; holding = false; scrubbing = false; prefetchStarted = false; finished = false
         desiredAutoPlay = desiredAutoPlay && app.autoNext && !sleepTimer.blocksAutoAdvance
         let size = nextItem.presentationSize
-        if size.width > 0, size.height > 0 { videoSize = size }
+        if size.width > 0, size.height > 0 { videoSize = size; PlayerBridge.publish(size, token: bridgeToken) }
         qp.automaticallyWaitsToMinimizeStalling = stream == nil
         attachObservers(to: nextItem, ticket: ticket)
         // A nonzero rate can still be waiting indefinitely at the episode boundary.
@@ -1301,6 +1373,7 @@ final class PlayerSession: ObservableObject {
 
     func stop() {
         guard !stopped else { return }
+        PlayerBridge.clear(token: bridgeToken)
         cancelAutomaticRetry()
         WatchTimeTracker.shared.close(watchToken)
         watchToken = nil

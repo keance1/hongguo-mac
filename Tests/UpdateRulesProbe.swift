@@ -10,7 +10,7 @@ import CryptoKit
             guard condition() else { throw NSError(domain: "UpdateRulesProbe", code: 1, userInfo: [NSLocalizedDescriptionKey: "FAIL: " + label]) }
             count += 1
         }
-        let asset = "https://github.com/OOIUa/hongguo-ios/releases/download/v0.2.0/Hongguo-iOS-0.2.0-unsigned.ipa"
+        let asset = "https://github.com/keance1/hongguo-mac/releases/download/v0.2.0/Hongguo-iOS-0.2.0-unsigned.ipa"
         let base: [String: Any] = ["version":"0.2.0", "build":2, "minimumOSVersion":"17.0", "releaseNotes":["更新检查与安装包校验"],
             "publishedAt":"2026-10-28T10:00:00Z", "downloadURL":asset, "sha256":String(repeating: "a", count: 64), "size":4,
             "mirrors":["gh-proxy":"https://gh-proxy.com/" + asset, "ghfast":"https://ghfast.top/" + asset]]
@@ -44,10 +44,10 @@ import CryptoKit
         try rejected(["minimumOSVersion":"unknown"], "invalid minimum OS")
         try rejected(["releaseNotes":[String(repeating:"x",count:1201)]], "oversized notes")
         for bad in [asset.replacingOccurrences(of:"https:",with:"http:"), asset.replacingOccurrences(of:"github.com",with:"github.com.evil.example"),
-            asset.replacingOccurrences(of:"OOIUa",with:"someone-else"), asset.replacingOccurrences(of:"hongguo-ios",with:"hongguo-android"),
+            asset.replacingOccurrences(of:"keance1",with:"someone-else"), asset.replacingOccurrences(of:"hongguo-mac",with:"hongguo-ios"),
             asset.replacingOccurrences(of:"https://",with:"https://user:password@"), asset + "#fragment", asset + "?download=1",
             asset.replacingOccurrences(of:"github.com/",with:"github.com:8443/"), asset.replacingOccurrences(of:"v0.2.0/",with:"%2e%2e/"),
-            asset.replacingOccurrences(of:".ipa",with:".zip")] {
+            asset.replacingOccurrences(of:".ipa",with:".dmg")] {
             try rejected(["downloadURL":bad], "untrusted release asset")
         }
         try rejected(["mirrors":["gh-proxy":"https://gh-proxy.com/" + asset.replacingOccurrences(of:"v0.2.0",with:"v0.1.0")]], "mirror asset mismatch")
@@ -56,10 +56,12 @@ import CryptoKit
         try check(manifest.assetURL(for:.ghProxy).absoluteString == "https://gh-proxy.com/" + asset, "gh-proxy asset route")
         try check(manifest.assetURL(for:.ghfast).absoluteString == "https://ghfast.top/" + asset, "ghfast asset route")
         try check(manifest.assetURL(for:.ghMonlor).absoluteString == "https://gh.monlor.com/" + asset, "gh.monlor asset route")
+        let zipAsset = asset.replacingOccurrences(of:".ipa",with:".zip")
+        let zipManifest = try decode(["downloadURL": zipAsset, "mirrors": ["gh-proxy": "https://gh-proxy.com/" + zipAsset, "ghfast": "https://ghfast.top/" + zipAsset]])
+        try check(zipManifest.exportFilename == "Hongguo-iOS-0.2.0-unsigned.zip", "macOS zip asset exports with its own filename")
         try check(UpdateRoute.automatic.candidates == [.github,.ghProxy,.ghfast,.ghMonlor] && UpdateRoute.ghfast.candidates == [.ghfast], "fallback order and manual route")
-        let distribution = "https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/"
+        let distribution = "https://raw.githubusercontent.com/keance1/hongguo-mac/main/distribution/"
         for route in UpdateRoute.allCases {
-            try check(route.sourceURL.absoluteString == route.prefix + distribution + "source.json", "shared source \(route)")
             try check(route.manifestURL.absoluteString == route.prefix + distribution + "update.json", "stable manifest \(route)")
         }
         try check(UpdateRules.validBetaTag("v0.2.1-beta.1") && !UpdateRules.validBetaTag("v0.2.1") && !UpdateRules.validBetaTag("v0.2.1-beta.0") && !UpdateRules.validBetaTag("v0.2.1-beta.1/../x"), "beta tag validation")
@@ -73,7 +75,7 @@ import CryptoKit
         ])
         let newestBeta = try UpdateRules.newestBetaTag(from: releasesPayload)
         try check(newestBeta == "v0.2.1-beta.2", "newest non-draft beta tag")
-        let betaAsset = "https://github.com/OOIUa/hongguo-ios/releases/download/v0.2.1-beta.2/Hongguo-iOS-0.2.1-unsigned.ipa"
+        let betaAsset = "https://github.com/keance1/hongguo-mac/releases/download/v0.2.1-beta.2/Hongguo-iOS-0.2.1-unsigned.ipa"
         let betaManifestData = try JSONSerialization.data(withJSONObject: base.merging([
             "version": "0.2.1", "build": 5, "downloadURL": betaAsset, "channel": "beta",
             "mirrors": ["gh-proxy": "https://gh-proxy.com/" + betaAsset, "ghfast": "https://ghfast.top/" + betaAsset, "gh-monlor": "https://gh.monlor.com/" + betaAsset],
@@ -136,7 +138,7 @@ private func transferChecks() async throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [UpdateProbeProtocol.self]
-    let official = URL(string:"https://github.com/OOIUa/hongguo-ios/releases/download/v0.2.0/test.ipa")!
+    let official = URL(string:"https://github.com/keance1/hongguo-mac/releases/download/v0.2.0/test.ipa")!
     let payload = Data([0x50,0x4b,0x03,0x04]) + Data("synthetic test IPA bytes".utf8)
     let hash = SHA256.hash(data:payload).map { String(format:"%02x",$0) }.joined()
     UpdateProbeProtocol.payload = payload

@@ -469,6 +469,7 @@ private struct ImmersiveFeed: View {
     @Namespace private var immersiveTabNamespace
     @StateObject private var preview = FeedPreview(library: .shared)
     @ObservedObject private var account = AccountService.shared
+    @ObservedObject private var keyRouter = PlaybackKeyRouter.shared
     @State private var visible = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -571,6 +572,8 @@ private struct ImmersiveFeed: View {
         .onChange(of: account.historyOwner) { _ in closeComments(); preview.resetFeed(); syncPreview() }
         .onChange(of: model.playbackQuality) { _ in preview.resetFeed(); syncPreview() }
         .onAppear { visible = true; model.feedOnScreen = true; syncPreview(); prefetch() }
+        .onChange(of: keyRouter.feedTick) { _ in stepFeed(keyRouter.feedDirection) }
+        .onChange(of: keyRouter.feedPlayTick) { _ in playCurrentFromFeed() }
         .onDisappear {
             discussion = nil; visible = false; model.feedOnScreen = false
             model.refreshSystemAppearance(); syncPreview()
@@ -650,6 +653,30 @@ private struct ImmersiveFeed: View {
                              isCurrent: { isCurrentPage(drama) }, openComments: { showComments(drama) })
             .frame(width: size.width, height: size.height)
             .clipped()
+            .background {
+                #if targetEnvironment(macCatalyst)
+                WheelFeedStepper { stepFeed($0) }
+                #endif
+            }
+    }
+
+    /// One mouse wheel notch should move the feed by one page. The scroll view's own
+    /// paging threshold is half a screen, which takes dozens of notches to reach.
+    private func stepFeed(_ direction: Int) {
+        guard discussion == nil, let id = current,
+              let index = loader.dramas.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + direction
+        guard loader.dramas.indices.contains(target) else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.26)) {
+            current = loader.dramas[target].id
+        }
+    }
+
+    /// ⌘↩：把首页正在预览的这条直接送进播放页。
+    private func playCurrentFromFeed() {
+        guard discussion == nil, let id = current,
+              let drama = loader.dramas.first(where: { $0.id == id }) else { return }
+        model.play(drama)
     }
 
     private func showComments(_ drama: Drama) {
@@ -1828,3 +1855,107 @@ struct DramaListRow: View {
         }.buttonStyle(.plain)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// SwiftUI's paging needs around half a screen of scrolling before it flips. A discrete
+/// mouse wheel notch only travels a few points, so stepping the feed took dozens of
+/// clicks. This turns one notch into one page step, without touching the scroll view's
+/// own handling of trackpad and touch input.
+private struct WheelFeedStepper: UIViewRepresentable {
+    let onStep: (Int) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.backgroundColor = .clear
+        probe.onEnterWindow = { [weak probe, weak coordinator = context.coordinator] in
+            guard let probe, let coordinator else { return }
+            coordinator.attach(probe)
+        }
+        return probe
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.onStep = onStep
+        if let probe = view as? Probe { context.coordinator.attach(probe) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Probe: UIView {
+        var onEnterWindow: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onEnterWindow?()
+        }
+
+        func nearestScrollView() -> UIScrollView? {
+            var node: UIView? = superview
+            while let current = node {
+                if let scroll = current as? UIScrollView { return scroll }
+                node = current.superview
+            }
+            return nil
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onStep: ((Int) -> Void)?
+        private weak var scrollView: UIScrollView?
+        private weak var wheel: UIPanGestureRecognizer?
+        private var consumed = true
+        private var lastStep: TimeInterval = 0
+
+        private static var attached: Set<ObjectIdentifier> = []
+        private static var keeper: Coordinator?
+
+        func attach(_ probe: Probe) {
+            guard let target = probe.nearestScrollView() else { return }
+            let key = ObjectIdentifier(target)
+            // Every page hosts its own probe. Without this guard each of them installs its
+            // own recognizer, so a single notch advances three pages at once.
+            guard !Self.attached.contains(key) else { return }
+            Self.attached.insert(key)
+            // Keep this coordinator alive so the one recognizer survives lazy page reuse.
+            Self.keeper = self
+            // Let the scroll view ignore discrete wheel events. Otherwise one notch both
+            // steps a page here and scrolls the paging view, which reads as two pages.
+            target.panGestureRecognizer.allowedScrollTypesMask = .continuous
+            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handleWheel(_:)))
+            recognizer.allowedScrollTypesMask = .discrete
+            // Scroll events only: a zero touch limit keeps finger and mouse drags going to
+            // the scroll view instead of being read as wheel steps.
+            recognizer.maximumNumberOfTouches = 0
+            recognizer.delegate = self
+            recognizer.cancelsTouchesInView = false
+            target.addGestureRecognizer(recognizer)
+            wheel = recognizer
+            scrollView = target
+        }
+
+        @objc private func handleWheel(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                consumed = false
+            case .changed, .ended:
+                guard !consumed else { return }
+                let travel = recognizer.translation(in: recognizer.view).y
+                guard abs(travel) >= 20 else { return }
+                consumed = true
+                // One physical notch often arrives as several separate pan gestures.
+                // Without a cooldown a single notch advances two or three pages.
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - lastStep >= 0.45 else { return }
+                lastStep = now
+                onStep?(travel < 0 ? 1 : -1)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+#endif

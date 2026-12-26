@@ -67,8 +67,7 @@ struct PlaybackSpeedPopup: View {
 
     private var backdrop: some View {
         Button(action: dismiss) {
-            Rectangle().fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.23))
+            Color.clear
                 .mask {
                     if style == .side {
                         LinearGradient(colors: [.clear, .black, .black], startPoint: .leading, endPoint: .trailing)
@@ -107,7 +106,10 @@ struct PlaybackSpeedPopup: View {
         .foregroundStyle(ruler ? Color(hex: 0x271F1D) : Color.white)
         .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: shape)
         .overlay(shape.strokeBorder(.white.opacity(ruler ? 0.7 : 0.15), lineWidth: 1).allowsHitTesting(false))
-        .shadow(color: .black.opacity(0.25), radius: 20, y: 9)
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.70), radius: 2, x: 0, y: 1)
+        .shadow(color: .black.opacity(0.55), radius: 14, x: 0, y: 7)
+        .shadow(color: .black.opacity(0.40), radius: 34, x: 0, y: 17)
         .contentShape(shape)
         .accessibilityAction(.escape, dismiss)
         .padding(.horizontal, 12)

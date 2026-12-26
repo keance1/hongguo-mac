@@ -120,7 +120,9 @@ final class AppModel: ObservableObject {
     }
     let tabSelection = TabSelection()
     @Published var systemDark = UITraitCollection.current.userInterfaceStyle == .dark
-    @Published var playback: PlaybackRequest?
+    @Published var playback: PlaybackRequest? {
+        didSet { if playback == nil { PlayerBridge.deactivate() } }
+    }
     @Published var openingDramaID: String?
     @Published var openError: String?
     private var openTask: Task<Void, Never>?
@@ -165,6 +167,9 @@ final class AppModel: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
+        // 启动时先把外部桥接状态压回"不在播放页"，
+        // 免得上次异常退出留下的 active 让外部工具以为还在播放页。
+        PlayerBridge.deactivate()
         theme = AppTheme(rawValue: defaults.string(forKey: "theme") ?? AppTheme.immersive.rawValue) ?? .immersive
         // The old switch 深色模式时自动切换 meant following the system.
         appearanceMode = defaults.string(forKey: "appearanceMode").flatMap(AppearanceMode.init) ?? (defaults.bool(forKey: "followSystemDark") ? .system : nil)

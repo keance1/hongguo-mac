@@ -25,7 +25,6 @@ enum UpdateRoute: String, CaseIterable, Identifiable, Sendable {
         }
     }
     var manifestURL: URL { URL(string: prefix + UpdateRules.manifestURL.absoluteString)! }
-    var sourceURL: URL { URL(string: prefix + UpdateRules.sourceURL.absoluteString)! }
 }
 
 struct UpdateManifest: Decodable, Sendable {
@@ -42,6 +41,7 @@ struct UpdateManifest: Decodable, Sendable {
     var isBeta: Bool { channel?.lowercased() == "beta" }
     var officialURL: URL { URL(string: downloadURL)! } // Constructed only by UpdateRules.decode.
     var exportFilename: String {
+        if officialURL.pathExtension.lowercased() != "ipa" { return officialURL.lastPathComponent }
         // Older beta assets used the stable filename. The release directory identifies the beta number.
         let tag = officialURL.deletingLastPathComponent().lastPathComponent
         if UpdateRules.validBetaTag(tag), tag.hasPrefix("v\(version)-beta.") {
@@ -63,24 +63,26 @@ enum UpdateError: LocalizedError {
         case .invalidManifest: return "更新说明格式无效，请稍后重新检查。"
         case .manifestTooLarge: return "更新说明超过大小限制，已停止读取。"
         case .invalidAddress: return "更新地址未通过校验，请使用官方更新说明。"
-        case .incompatibleOS: return "这次更新需要更高版本的 iOS。"
+        case .incompatibleOS: return "这次更新需要更高版本的系统。"
         case .noRelease: return "请先检查并选择可用更新。"
         case .http(let status): return "更新服务暂不可用（HTTP \(status)）。"
         case .network: return "更新服务连接失败，请检查网络或切换线路后重试。"
         case .tooLarge: return "安装包超过下载大小限制，已停止下载。"
         case .wrongSize: return "安装包大小与更新说明不一致，已删除文件，请重试。"
         case .wrongDigest: return "安装包 SHA-256 校验未通过，已删除文件，请切换线路重试。"
-        case .invalidIPA: return "下载内容不是有效的 IPA 文件，已删除文件。"
+        case .invalidIPA: return "下载内容不是有效的压缩包，已删除文件。"
         case .storage: return "无法保存更新文件，请检查本机剩余空间后重试。"
         }
     }
 }
 
 enum UpdateRules {
-    private static let distributionURL = URL(string: "https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/")!
+    static let repositoryOwner = "keance1"
+    static let repositoryName = "hongguo-mac"
+    static let repository = "\(repositoryOwner)/\(repositoryName)"
+    private static let distributionURL = URL(string: "https://raw.githubusercontent.com/\(repository)/main/distribution/")!
     static let manifestURL = distributionURL.appendingPathComponent("update.json")
-    static let sourceURL = distributionURL.appendingPathComponent("source.json")
-    static let releasesAPIURL = URL(string: "https://api.github.com/repos/OOIUa/hongguo-ios/releases?per_page=10")!
+    static let releasesAPIURL = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=10")!
     static let maximumManifestBytes = 64 * 1024
     static let maximumReleasesBytes = 512 * 1024
     static let maximumIPABytes = 512 * 1024 * 1024
@@ -124,8 +126,10 @@ enum UpdateRules {
     static func officialAsset(_ value: String) -> URL? {
         guard let url = secureURL(value), url.host?.lowercased() == "github.com", url.query == nil else { return nil }
         let path = url.path.split(separator: "/", omittingEmptySubsequences: false)
-        guard path.count == 7, path[0].isEmpty, path[1].lowercased() == "ooiua", path[2] == "hongguo-ios", path[3] == "releases", path[4] == "download",
-              safeComponent(String(path[5]), maximum: 128), safeComponent(String(path[6]), maximum: 200), path[6].lowercased().hasSuffix(".ipa") else { return nil }
+        let asset = path.count == 7 ? String(path[6]).lowercased() : ""
+        guard path.count == 7, path[0].isEmpty, path[1].lowercased() == repositoryOwner, path[2] == repositoryName, path[3] == "releases", path[4] == "download",
+              safeComponent(String(path[5]), maximum: 128), safeComponent(String(path[6]), maximum: 200),
+              asset.hasSuffix(".ipa") || asset.hasSuffix(".zip") else { return nil }
         return url
     }
     static func validBetaTag(_ value: String) -> Bool {
@@ -149,7 +153,7 @@ enum UpdateRules {
     }
     static func betaManifestURL(tag: String, route: UpdateRoute) -> URL? {
         guard validBetaTag(tag) else { return nil }
-        let official = "https://github.com/OOIUa/hongguo-ios/releases/download/\(tag)/update.json"
+        let official = "https://github.com/\(repository)/releases/download/\(tag)/update.json"
         return URL(string: route.prefix + official)
     }
     static func newestBetaTag(from releasesData: Data) throws -> String? {
@@ -188,7 +192,7 @@ enum UpdateRules {
         guard let official = officialAsset(manifest.downloadURL) else { throw UpdateError.invalidAddress }
         if let expectedTag {
             guard validBetaTag(expectedTag),
-                  official.path.hasPrefix("/OOIUa/hongguo-ios/releases/download/\(expectedTag)/") else {
+                  official.path.hasPrefix("/\(repository)/releases/download/\(expectedTag)/") else {
                 throw UpdateError.invalidAddress
             }
         }

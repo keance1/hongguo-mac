@@ -1,8 +1,8 @@
 {
   "version": "0.2.3",
   "build": 45,
-  "repository": "OOIUa/hongguo-ios",
-  "minimumOSVersion": "16.0",
+  "repository": "keance1/hongguo-mac",
+  "minimumOSVersion": "17.0",
   "minimumBuildSDK": "27.1",
   "releaseNotes": [
     "支持搜索和播放创作者合集，详情页可查看剧评分、标签和同制作方作品。",

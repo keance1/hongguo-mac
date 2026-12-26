@@ -127,7 +127,7 @@ final class UpdateService: ObservableObject {
             case .success(let (stableManifest, stableRoute)):
                 self.manifest = stableManifest; self.manifestIsBeta = false; self.usedRoute = stableRoute; self.operation = nil
                 if !UpdateRules.supports(stableManifest.minimumOSVersion, systemVersion: self.systemVersion) {
-                    self.phase = .unsupported; self.message = "最新版本需要 iOS \(stableManifest.minimumOSVersion)，当前为 iOS \(self.systemVersion)。"
+                    self.phase = .unsupported; self.message = "最新版本需要 macOS \(stableManifest.minimumOSVersion)，当前为 macOS \(self.systemVersion)。"
                 } else if UpdateRules.isNewer(version: stableManifest.version, build: stableManifest.build, currentVersion: self.currentVersion, currentBuild: self.currentBuild) {
                     self.phase = .available; self.message = "发现新版本 \(stableManifest.version)（\(stableManifest.build)）。"
                 } else if betaFailed {

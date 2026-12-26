@@ -2,47 +2,77 @@
 
 <img src="distribution/icon.png" width="112" alt="有个果 logo">
 
-# 有个果 iOS
+# 有个果 · Mac 版
 
-**在 iPhone 上发现好剧，随时接着看。**
+**把红果短剧搬进 Mac：原生 SwiftUI + AVFoundation 的 Mac Catalyst 桌面客户端。**
 
-基于 SwiftUI 与 AVFoundation 构建的原生 iOS 短剧客户端。<br>请求签名、媒体解密、缓存与播放均在本机完成，无需部署服务器或配置 API key。
+[![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](LICENSE) [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Catalyst-000000?logo=apple&logoColor=white)](#mac-版特性) [![Upstream](https://img.shields.io/badge/upstream-OOIUa%2Fhongguo--ios-F15A2B)](https://github.com/OOIUa/hongguo-ios)
 
-[![Release](https://img.shields.io/github/v/release/OOIUa/hongguo-ios?label=Release&color=F15A2B)](https://github.com/OOIUa/hongguo-ios/releases/latest) [![iOS](https://img.shields.io/badge/iOS-16.0%2B-000000?logo=apple&logoColor=white)](#下载与安装) [![UI](https://img.shields.io/badge/UI-SwiftUI-F05138?logo=swift&logoColor=white)](#功能一览) [![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](LICENSE)
-
-[**添加全能签源**](#全能签在线源) · [下载 IPA](https://github.com/OOIUa/hongguo-ios/releases/latest) · [功能一览](#功能一览) · [源码构建](#源码构建) · [反馈问题](https://github.com/OOIUa/hongguo-ios/issues)
+[Mac 版特性](#mac-版特性) · [构建](#构建mac) · [Hammerspoon 模块](#hammerspoon-模块可选) · [更新清单](#更新清单) · [功能一览](#功能一览)
 
 </div>
 
-## 下载与安装
+> **声明**：本项目是第三方非官方客户端，与红果短剧官方无关，未获官方授权或认可。仓库与发布物**只包含客户端代码，不包含任何视频文件或视频内容**，播放内容均实时来自公开网络接口；仅供学习与技术交流，请勿用于商业用途。按 GPL-3.0-only 分发，基于 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 修改（修改清单与日期见 [docs/mac-catalyst.md](docs/mac-catalyst.md) 与 git 历史）。
 
-发布的是 **无签名 IPA**（iPhone arm64），需要用你自己的签名工具签名后安装。v0.2.0 起支持 iOS 16.0 及以上，旧版需要 iOS 17.0 及以上。
+## Mac 版特性
 
-### 全能签在线源
+本仓库是 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)（iOS 原生客户端，GPL-3.0-only）的 **Mac Catalyst 修改版**，不是 PlayCover 虚拟机、也不是 Harbor 包装壳，是直接以 Catalyst 编出的 arm64 原生 Mac app。
 
-推荐方式：在全能签的「软件源」中添加下面任一地址，之后有新版本会在源里直接显示。三条线路共用一份 `source.json`，加速线路仅为订阅请求添加代理前缀。已使用旧加速地址的用户请重新添加下方地址。
-
-软件源将最新正式版和等待转正的所有 Beta 版放在一起，按构建号（build）从大到小排列，首项可能是 Beta 版。应用内默认只检查正式版。正式版发布后，对应的 Beta 版会从列表移除，仍可在 [GitHub Releases](https://github.com/OOIUa/hongguo-ios/releases) 下载。
-
-| 线路 | 软件源地址 |
+| 项 | 内容 |
 | --- | --- |
-| 官方 GitHub | `https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/source.json` |
-| 加速一 gh-proxy | `https://gh-proxy.com/https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/source.json` |
-| 加速二 ghfast | `https://ghfast.top/https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/source.json` |
+| 最低系统 | macOS 14.0（Catalyst），Bundle ID `com.ooiua.hongguo.ios`，ad hoc 签名 |
+| 播放页窗口比例 | 播放页按视频真实比例自动贴合（横竖版都认），其他页面不执行；由可选 Hammerspoon 模块驱动 |
+| 控制层 | 单击播放/暂停、悬停显隐、暂停常驻、静止 2 秒隐藏；移除亮度/锁定/音量侧栏与 iOS 状态栏 |
+| 浮层 | 系统 sheet 改为自绘浮层（角落弹出、统一底色 + 三层阴影，视频不模糊） |
+| 播放控制 | 「播放控制」菜单：⌥↑/⌥↓ 换集、⌥←/⌥→ 快退/快进（轻点 3 秒、按住 10 秒）、⌥Space 暂停、Esc 返回首页（可配合 Google 遥控器使用） |
+| 滚轮翻页 | 加阈值与冷却（首页 4→20 / 0.45s，播放页 28→48 / 0.45s），一格不连跳多个视频 |
+| 账号 | ad hoc 签名下钥匙串不可用，设备密钥改由 `IOPlatformUUID` + HKDF-SHA256 派生（不落盘） |
+| 图标 | 自绘低多边形山楂图标 |
 
-加速线路由第三方提供，可用性取决于当地网络；连不上时换一条，或切回官方直连。源格式参考[全能签官方源](https://qnq.nuosike.cn/)。
+## 构建（Mac）
 
-### 手动下载
+需要 macOS 27 与 Xcode 27.x（验证用 Xcode 27.3 / Build 27C47）。无外部依赖，无签名证书，产物为本机可运行的 ad hoc app。
 
-[v0.2.3-beta.2](https://github.com/OOIUa/hongguo-ios/releases/tag/v0.2.3-beta.2) 为最新测试版，支持创作者合集、查看制作方作品、合并相同弹幕和跨季续播。全能签订阅中可按版本选择，默认应用内更新仍指向正式版。
+```sh
+cd hongguo-mac
+python3 scripts/generate_project.py
+xcodebuild -project Hongguo.xcodeproj -scheme Hongguo -configuration Release \
+  -destination 'platform=macOS,arch=arm64,variant=Mac Catalyst' \
+  -derivedDataPath /tmp/hg_dd ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+  'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox' build
+cp -R /tmp/hg_dd/Build/Products/Release-maccatalyst/Hongguo.app /Applications/
+open /Applications/Hongguo.app
+```
 
-在 [GitHub Releases](https://github.com/OOIUa/hongguo-ios/releases/latest) 下载 `Hongguo-iOS-<版本>-unsigned.ipa`，同页附有 SHA-256 校验文件和对应源码。
+`-disable-sandbox` 只在沙盒受限环境里编译 Swift 宏插件时才需要，普通终端可去掉。首次打开可能需要「右键 → 打开」。
 
-> **已安装旧版？** 覆盖安装即可保留收藏、历史与续播位置。签名时保持相同的 Bundle ID 和兼容的签名配置，否则系统会当成新应用，本机数据和账号登录无法恢复。
+## Hammerspoon 模块（可选）
 
-应用内「我的 → 关于软件 → 检查更新与全能签源」也能检查新版本：可切换官方与加速线路，下载后核对版本、大小和 SHA-256，再导出给你的签名工具。应用无法自行安装无签名包。
+[hammerspoon/hongguo-aspect.lua](https://github.com/keance1/hongguo-mac/blob/main/hammerspoon/hongguo-aspect.lua) 负责播放页窗口按视频比例贴合。安装：把文件放进 `~/.hammerspoon/modules/`，并在 `~/.hammerspoon/init.lua` 的 `MODULE_NAMES` 里加上 `"hongguo-aspect"`。
+
+| 热键 | 作用 |
+| --- | --- |
+| `⌘⇧K` | 立刻按当前画面比例贴合 |
+| `⌘⇧Y` / `⌘⇧X` | 窗口面积 ×1.2 / ÷1.2（保比例、居中、顶到最小尺寸停） |
+| `⌥⌘R` | 还原到上次贴合前的尺寸 |
+| `⌥⌘A` | 自动贴合开关 |
+
+app 把当前视频画面尺寸写到 `/tmp/hongguo-player.txt`（`宽 高 是否在播放页`），模块每 0.3 秒读一次，几乎零开销；只在播放页生效，手动改窗停稳 0.5 秒后复贴。
+
+## 更新清单
+
+应用内「我的 → 关于软件 → 检查更新」读取本仓库的 `distribution/update.json`：
+
+- 官方直连：`https://raw.githubusercontent.com/keance1/hongguo-mac/main/distribution/update.json`
+- 加速线路：给上面的地址分别加 `https://gh-proxy.com/`、`https://ghfast.top/`、`https://gh.monlor.com/` 前缀
+
+Release 同时提供两种产物：`Hongguo-macOS-<version>-<build>.dmg`（手动安装：打开后把有个果拖进「应用程序」）和同名 `.zip`（供应用内更新下载；更新管道按 ZIP 头与大小/SHA-256 校验）。
+
+清单字段（`version` / `build` / `minimumOSVersion` / `releaseNotes` / `publishedAt` / `downloadURL` / `sha256` / `size` / `mirrors`）与上游一致；`downloadURL` 指向本仓库 Release 的安装包（`.zip` 或 `.ipa` 均可），应用下载后会校验大小与 SHA-256 再允许导出。发新版时：改 `Configuration/Release.json` 的 `version`、`build`、`releaseNotes` → 重新构建 → 建 tag `v<版本>` 并上传 `Hongguo-macOS-<版本>-<build>.zip` → 用 `hdiutil` 打成 `Hongguo-macOS-<version>-<build>.dmg`（内含 app 与 Applications 链接），再按实际 zip 大小与 SHA-256 更新 `distribution/update.json`。上游 iOS 专用的发布脚本（`scripts/release*.sh`、`scripts/generate-feeds.py`、`RELEASING.md`）是上游遗留，本分支不适用。
 
 ## 功能一览
+
+*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
 
 | 功能 | 说明 |
 | --- | --- |
@@ -60,7 +90,7 @@
 | 电视投屏 | 播放页「更多」提供 AirPlay 入口和 DLNA 电视控制。投屏期间请保持应用在前台 |
 | 边下边播 | 读取视频索引后即可起播，不等整集下完；拖动时按需补齐目标片段，已校验的分块缓存复用 |
 | 播放手势 | 轻点显示或隐藏控件；双击任意位置暂停或继续；长按临时加速（至少 2×），长按后左右拖动调整进度；竖屏上下滑动切集；双指外拉清屏 |
-| 横屏手势 | 默认左侧上下滑动调亮度、右侧调音量，左右滑动调进度。可在播放设置中将任一侧改为上滑下一集、下滑上一集，或关闭对应手势。轻点画面可查看时间和电量 |
+| 横屏手势 | 默认左侧上下滑动调亮度、右侧调音量，左右滑动调进度。轻点画面可查看时间和电量 |
 | 播放控制 | 清晰度切换与默认清晰度设置（自动 / 480p / 720p / 1080p，缺档就近回退）、选集面板、无缝自动连播、可选下一集预加载。点击顶部剧名打开详情 |
 | 播放倍速 | 0.5× 到 3× 无级调节，支持 0.01× 微调和五个常用倍速。拖动时实时预览，松手保存。「我的 → 软件设置 → 外观设置」可选悬浮玻璃卡（默认）、滚动刻度尺或单手竖滑 |
 | 播放恢复 | 在线播放遇到临时错误时，按 3、6、12 秒依次尝试恢复。可立即重试或取消。手动暂停、退出播放、定时暂停后停止重试 |
@@ -74,6 +104,8 @@
 | iPhone Duo | 用 iOS 27.1 以上 SDK 构建，展开后按内屏尺寸运行；海报网格随屏幕宽度增加列数 |
 
 ## 快速上手
+
+*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
 
 1. 从「首页」「发现」或搜索选剧，进入详情后选择集数开始播放。
 2. 播放中轻点画面呼出控件，双击任意位置暂停或继续。长按临时加速到至少 2×，长按后左右拖动调整进度。
@@ -91,6 +123,8 @@
 
 ## 当前版本边界
 
+*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
+
 - 支持 HTTP 分段读取的普通 MP4 与全样本 CENC 视频，按需下载并解密；索引位于文件尾部也能先读索引再起播。碎片化 MP4、子样本或模式加密暂不支持。
 - 当前集的完整分块校验后缓存，退出时保留已完成分块并取消未完成的请求。下一集预加载默认开启（可在播放设置中关闭）：边下边播期间在当前集起播后提前解析下一集索引并预热开头两个分块，手动上滑可直接复用，临近结尾且开启自动连播时自动入队衔接。
 - 只在前台播放（小窗除外）。三种风格按 iOS 原生控件适配，共用同一个播放器。
@@ -100,7 +134,7 @@
 - 账号收藏响应不确定时保留「待核对」状态，不会自动重发收藏请求。
 - 云进度上报需主动开启，只上报开启后实际观看的内容，待发送记录按账号隔离并加密保存。
 
-## 源码构建
+## 源码构建（上游 iOS）
 
 需要完整 Xcode 及 **iOS 27.1 或更新的 SDK**（`Configuration/Release.json` 的 `minimumBuildSDK`），旧 SDK 构建的包在 iPhone Duo 展开后会按普通 iPhone 尺寸加黑边显示，构建脚本会直接拒绝。部署最低版本 iOS 16.0，无外部 Swift Package 依赖。
 
@@ -120,6 +154,8 @@ open Hongguo.xcodeproj
 版本号、build、最低系统与更新说明统一在 `Configuration/Release.json` 维护，工程由脚本从中生成。
 
 ## 验证
+
+*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
 
 离线测试：
 
@@ -150,20 +186,24 @@ bash scripts/test-progressive-live.sh --live
 
 ## 发布
 
-推送 `v<版本>` 标签后，GitHub Actions 会构建并校验无签名 IPA，上传 Release，再同步全能签软件源与应用内更新清单。完整流程、本机发布与故障恢复见 [RELEASING.md](RELEASING.md)。
+Mac 分支不提供 iOS 无签名 IPA 与全能签软件源，发布流程见上文「更新清单」。
 
 ## 开源与来源
 
+*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
+
 最初移植自 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 0.7.5（`72d5531`），此后随 Android 版本同步功能。应用图标与应用内标识来自 Android 0.7.8（`69c1d5a`）的矢量素材，重新生成方式见 [Branding/README.md](Branding/README.md)。
+
+本仓库 `keance1/hongguo-mac` 是基于上游的 Mac Catalyst 修改版，修改部分同样按 GPL-3.0-only 分发，保留上游许可证、原作者通知与第三方声明；修改说明与日期见 [docs/mac-catalyst.md](docs/mac-catalyst.md)。不提供任何明示或暗示担保。
 
 项目按 GPL-3.0-only 分发，许可证和原作者通知保留在 `Resources/`。签名算法来自 `jackotom/hongguo-drama` 的开源实现，在本机由 JavaScriptCore 执行；设备注册、账号与媒体处理参考 Android 版及其列出的 GPL / MIT 来源。详见 `Resources/ThirdPartyNotices.txt`、`Sources/Networking/PureSign.js` 与各源文件注释。分发安装包时应同时提供对应源码及构建脚本，每个 Release 都附有源码 ZIP。
 
 ## Star History
 
-<a href="https://www.star-history.com/#OOIUa/hongguo-ios&Date">
+<a href="https://www.star-history.com/#keance1/hongguo-mac&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OOIUa/hongguo-ios&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OOIUa/hongguo-ios&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=OOIUa/hongguo-ios&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=keance1/hongguo-mac&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=keance1/hongguo-mac&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=keance1/hongguo-mac&type=Date" />
   </picture>
 </a>

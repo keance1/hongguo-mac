@@ -489,7 +489,7 @@ struct AboutView: View {
             return "正在下载并校验更新包 \(pct)%"
         case .ready:
             if let manifest = updates.manifest {
-                return "v\(manifest.version) 已校验就绪，点此导出到全能签"
+                return "v\(manifest.version) 已校验就绪，点此导出"
             }
             return "安装包已校验就绪，点此导出"
         case .available:
@@ -502,7 +502,7 @@ struct AboutView: View {
         case .unsupported, .failed:
             return updates.message
         case .idle:
-            return "检查新版本与全能签软件源"
+            return "检查新版本"
         }
     }
 
@@ -540,7 +540,7 @@ struct AboutView: View {
                             .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("检查更新与全能签源")
+                            Text("检查更新")
                                 .font(.body.weight(.medium))
                             Text(updateSubtitle)
                                 .font(.caption)

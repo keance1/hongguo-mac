@@ -42,6 +42,7 @@ private let coverageVisualFractions: [CGFloat] = [0.22, 0.34, 0.46, 0.60, 1.0]
 /// 弹幕设置在窄屏和横屏时也可以滚动访问。
 struct DanmakuSettingsPanel: View {
     @ObservedObject var model: AppModel
+    var scrolls = true
     @State private var activeTab: DanmakuPanelTab = .style
     @State private var blockInput = ""
     @State private var contentWidth: CGFloat = 340
@@ -49,10 +50,16 @@ struct DanmakuSettingsPanel: View {
     private var settings: DanmakuSettings { model.danmaku }
 
     var body: some View {
-        if #available(iOS 16.4, *) {
-            ScrollView { options }.scrollBounceBehavior(.basedOnSize)
-        } else {
-            ScrollView { options }
+        Group {
+            if scrolls {
+                if #available(iOS 16.4, *) {
+                    ScrollView { options }.scrollBounceBehavior(.basedOnSize)
+                } else {
+                    ScrollView { options }
+                }
+            } else {
+                options
+            }
         }
     }
 
