@@ -132,12 +132,24 @@ private struct RootTabView: View {
         .tint(model.appearance.accent)
         .toolbarBackground(model.appearance.background, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst 窗口标题「有个果」会挤占标题栏，窄窗口时把四个标签挤到右边；根页面隐藏标题文字让标签栏居中。
+        .onAppear { setRootWindowTitleHidden() }
+        .onChange(of: selection.index) { _ in setRootWindowTitleHidden() }
+        #endif
         .environment(\.colorScheme, model.isDark ? .dark : .light)
     }
 
     private func stack<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         NavigationStack { content().navigationDestination(for: Drama.self) { DetailView(drama: $0) } }
     }
+
+    #if targetEnvironment(macCatalyst)
+    private func setRootWindowTitleHidden() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        scene?.titlebar?.titleVisibility = .hidden
+    }
+    #endif
 }
 
 /// Launch-time update prompt, held while `deferred` (theme welcome or player on screen) so it never hides behind them.

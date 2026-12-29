@@ -13,11 +13,21 @@ private struct EmbeddedPanelThemeKey: EnvironmentKey {
     static let defaultValue: ThemeColors? = nil
 }
 
+private struct EmbeddedDetailDepthKey: EnvironmentKey {
+    static let defaultValue: Int? = nil
+}
+
 extension EnvironmentValues {
     /// Set when a page is rendered inside a player overlay panel and must follow its skin.
     var embeddedPanelTheme: ThemeColors? {
         get { self[EmbeddedPanelThemeKey.self] }
         set { self[EmbeddedPanelThemeKey.self] = newValue }
+    }
+
+    /// 详情页嵌在播放页浮窗时的导航层级：0 为浮窗根页（用紧凑自绘标题），>0 为下级详情页（保留系统返回栏）。
+    var embeddedDetailDepth: Int? {
+        get { self[EmbeddedDetailDepthKey.self] }
+        set { self[EmbeddedDetailDepthKey.self] = newValue }
     }
 }
 

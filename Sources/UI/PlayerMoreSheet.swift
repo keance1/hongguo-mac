@@ -136,6 +136,14 @@ struct PlayerMoreSheet: View {
     private let sheetBG = Color(hex: 0x18181C)
     private let qualityOrder = ["", "1080p", "720p", "480p"]
 
+    private var isCatalyst: Bool {
+        #if targetEnvironment(macCatalyst)
+        true
+        #else
+        false
+        #endif
+    }
+
     private func qualityHint(_ quality: String) -> String {
         switch PlaybackQuality.normalize(quality) {
         case "1080p": return "超清画质 · 细节更锐利"
@@ -239,14 +247,19 @@ struct PlayerMoreSheet: View {
                     withAnimation(.easeInOut(duration: 0.18)) { subview = .danmaku }
                 }
 
-                actionTile(
-                    icon: "arrow.up.left.and.arrow.down.right",
-                    title: isPortrait ? (portraitImmersive ? "退出沉浸" : "竖屏沉浸") : "清屏播放",
-                    active: isPortrait && portraitImmersive,
-                    id: "player.more.cleanScreen"
-                ) {
-                    onDismiss()
-                    onCleanScreen()
+                // Mac 桌面窗口里竖屏沉浸没有意义（状态栏本来就隐藏），不再显示这个入口。
+                if isPortrait && isCatalyst {
+                    EmptyView()
+                } else {
+                    actionTile(
+                        icon: "arrow.up.left.and.arrow.down.right",
+                        title: isPortrait ? (portraitImmersive ? "退出沉浸" : "竖屏沉浸") : "清屏播放",
+                        active: isPortrait && portraitImmersive,
+                        id: "player.more.cleanScreen"
+                    ) {
+                        onDismiss()
+                        onCleanScreen()
+                    }
                 }
 
                 actionTile(

@@ -103,7 +103,10 @@ struct DetailView: View {
     @State private var showPosterPreview = false
     @StateObject private var reviews = SeriesReviewsModel()
     @Environment(\.embeddedPanelTheme) private var embeddedPanelTheme
+    @Environment(\.embeddedDetailDepth) private var embeddedDetailDepth
     private var theme: ThemeColors { embeddedPanelTheme ?? model.appearance }
+    private var compact: Bool { embeddedPanelTheme != nil }
+    private var embeddedRoot: Bool { embeddedPanelTheme != nil && embeddedDetailDepth == 0 }
 
     var body: some View {
         GeometryReader { geometry in
@@ -132,7 +135,18 @@ struct DetailView: View {
                         .accessibilityAction(.escape) { showReviews = false }
                 }
             }
-        }.background {
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if embeddedRoot {
+                Text("剧集详情")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(theme.ink)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 18)
+                    .padding(.bottom, 18)
+            }
+        }
+        .background {
             if embeddedPanelTheme != nil {
                 PlayerPanelSkin.gradient.ignoresSafeArea()
             } else {
@@ -141,6 +155,7 @@ struct DetailView: View {
         }
         .toolbarBackground(theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar(embeddedRoot ? .hidden : .visible, for: .navigationBar)
         .navigationTitle("剧集详情").navigationBarTitleDisplayMode(.inline)
             .task(id: drama.id) { await reviews.open(seriesID: drama.id) }
             .task(id: drama.id) {
@@ -161,10 +176,10 @@ struct DetailView: View {
     @ViewBuilder private func episodeScroll(wide: Bool) -> some View {
         // Keep the same scroll view and episode IDs while the metadata moves to its own column.
         let scroll = ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: compact ? 12 : 24) {
                 if !wide { information }
                 episodePicker
-            }.padding(wide ? 16 : 20)
+            }.padding(EdgeInsets(top: compact ? 0 : (wide ? 16 : 20), leading: compact ? 14 : (wide ? 16 : 20), bottom: compact ? 14 : (wide ? 16 : 20), trailing: compact ? 14 : (wide ? 16 : 20)))
         }
         if #available(iOS 17, *) {
             scroll.scrollPosition(id: $visibleEpisodeID, anchor: .top)
@@ -209,7 +224,7 @@ struct DetailView: View {
         let posterWidth: CGFloat = 114
         let posterHeight: CGFloat = posterWidth / 0.7
 
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: compact ? 12 : 18) {
             HStack(alignment: .top, spacing: 14) {
                 Button { showPosterPreview = true } label: {
                     PosterView(drama: current)
@@ -267,8 +282,8 @@ struct DetailView: View {
                 .frame(maxWidth: .infinity, minHeight: posterHeight, alignment: .topLeading)
             }
             .padding(.horizontal, 14)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
+            .padding(.top, compact ? 12 : 16)
+            .padding(.bottom, compact ? 10 : 12)
             .background {
                 GeometryReader { bg in
                     ZStack {
@@ -292,7 +307,7 @@ struct DetailView: View {
                 .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            VStack(spacing: 8) {
+            VStack(spacing: compact ? 6 : 8) {
                 favoriteButton
                 if let detail {
                     FollowSeriesRow(model: model, detail: detail, colors: theme)
@@ -331,8 +346,8 @@ struct DetailView: View {
             }
             let summary = current.summary
             if !summary.isEmpty {
-                VStack(alignment: .leading, spacing: 12) { SectionHeading(title: "故事简介"); Text(summary).font(.subheadline).foregroundStyle(theme.muted).lineSpacing(5).lineLimit(showFullSummary ? nil : 4); if summary.count > 90 { Button(showFullSummary ? "收起" : "展开全部") { showFullSummary.toggle() }.font(.caption.weight(.semibold)).foregroundStyle(theme.accent) } }
-                    .padding(18).background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                VStack(alignment: .leading, spacing: compact ? 8 : 12) { SectionHeading(title: "故事简介"); Text(summary).font(.subheadline).foregroundStyle(theme.muted).lineSpacing(compact ? 3 : 5).lineLimit(showFullSummary ? nil : 4); if summary.count > 90 { Button(showFullSummary ? "收起" : "展开全部") { showFullSummary.toggle() }.font(.caption.weight(.semibold)).foregroundStyle(theme.accent) } }
+                    .padding(compact ? 12 : 18).background(theme.surface, in: RoundedRectangle(cornerRadius: compact ? 14 : 18))
             }
             if let cast = detail?.cast, !cast.isEmpty { castSection(cast) }
             if loading { ProgressView("正在获取完整选集…").frame(maxWidth: .infinity).padding(30) }
@@ -346,7 +361,7 @@ struct DetailView: View {
             let indexed = Array(detail.episodes.enumerated())
             let displayed = reverseEpisodes ? Array(indexed.reversed()) : indexed
             let baseline = model.followingEntry(for: detail.drama.id)?.baseline
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: compact ? 10 : 14) {
                 HStack(spacing: 8) {
                     SectionHeading(title: "选集", subtitle: detail.episodeCountLabel())
                     if !detail.episodes.isEmpty { EpisodeDownloadButton(detail: detail) }
@@ -375,10 +390,10 @@ struct DetailView: View {
                     Text(caption).font(.caption).foregroundStyle(theme.accent)
                 }
                 if detail.episodes.isEmpty { EmptyStateView(symbol: "film", title: "暂无可播放剧集", message: "可以稍后重试获取选集。") }
-                let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum: 47), spacing: 10)], spacing: 10) {
+                let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum: 47), spacing: compact ? 8 : 10)], spacing: compact ? 8 : 10) {
                     ForEach(displayed, id: \.element.id) { index, episode in
                         Button { selected = index; play(detail, index: index) } label: {
-                            Text("\(episode.index)").font(.subheadline.weight(selected == index ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: 46)
+                            Text("\(episode.index)").font(.subheadline.weight(selected == index ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: compact ? 42 : 46)
                                 .foregroundStyle(selected == index ? .white : theme.ink)
                                 .background(selected == index ? theme.accent : theme.surface, in: RoundedRectangle(cornerRadius: 11))
                         }.buttonStyle(.plain)
@@ -458,7 +473,7 @@ struct DetailView: View {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(related) { work in
                         if work.upcoming { relatedCard(work) }
-                        else { NavigationLink { DetailView(drama: work.drama) } label: { relatedCard(work) }.buttonStyle(.plain) }
+                        else { NavigationLink { DetailView(drama: work.drama).environment(\.embeddedDetailDepth, (embeddedDetailDepth ?? -1) + 1) } label: { relatedCard(work) }.buttonStyle(.plain) }
                     }
                 }
             }
@@ -561,7 +576,7 @@ struct DetailView: View {
 
     /// 演员表:来自上游详情响应的 celebrities 数据;点演员卡展开其简介,上游没给数据时整个区块不出现。
     private func castSection(_ cast: [CastMember]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
             SectionHeading(title: "演员表", subtitle: "共 \(cast.count) 位")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 16) {
@@ -575,7 +590,7 @@ struct DetailView: View {
                 }.padding(.top, 2).transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(18).background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .padding(compact ? 12 : 18).background(theme.surface, in: RoundedRectangle(cornerRadius: compact ? 14 : 18))
         .animation(.easeOut(duration: 0.18), value: castIntroID)
     }
 
@@ -626,6 +641,7 @@ private struct StudioWorks: View {
     let currentID: String
     @EnvironmentObject private var model: AppModel
     @Environment(\.embeddedPanelTheme) private var embeddedPanelTheme
+    @Environment(\.embeddedDetailDepth) private var embeddedDetailDepth
     private var theme: ThemeColors { embeddedPanelTheme ?? model.appearance }
     @StateObject private var loader = CatalogLoader()
     @State private var expanded = false
@@ -641,13 +657,13 @@ private struct StudioWorks: View {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.bold())
                 }
                 .foregroundStyle(theme.accent)
-                .frame(minHeight: 46)
+                .frame(minHeight: embeddedPanelTheme != nil ? 38 : 46)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("detail.studio")
             if expanded {
-                works.padding(.bottom, 12)
+                works.padding(.bottom, 8)
                     .onAppear { if !loader.hasLoaded { load() } }
                     .onDisappear { loader.cancel() }
             }
@@ -663,7 +679,7 @@ private struct StudioWorks: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(matches) { work in
-                            NavigationLink { DetailView(drama: work) } label: {
+                            NavigationLink { DetailView(drama: work).environment(\.embeddedDetailDepth, (embeddedDetailDepth ?? -1) + 1) } label: {
                                 DramaPoster(drama: work).frame(width: 104)
                             }
                             .buttonStyle(.plain)

@@ -1,19 +1,16 @@
 {
-  "version": "0.2.3",
-  "build": 45,
+  "version": "0.2.4",
+  "build": 46,
   "minimumOSVersion": "14.0",
   "releaseNotes": [
-    "首个 Mac Catalyst 版本：原生 SwiftUI + AVFoundation 桌面客户端，macOS 14.0 及以上。",
-    "播放页按视频比例自动贴合、控制层悬停显隐、自绘浮层、滚轮阈值翻页、播放控制菜单（可配合 Google 遥控器）。",
-    "播放设置中移除横屏手势设置界面。",
-    "更新清单地址切到本仓库，支持下载校验安装包。"
+    "为 macOS 桌面体验进一步优化，优化窗口多处样式，优化竖屏的控制层功能样式，提供更好的桌面体验。"
   ],
-  "publishedAt": "2026-12-26T03:10:33Z",
-  "downloadURL": "https://github.com/keance1/hongguo-mac/releases/download/v0.2.3/Hongguo-macOS-0.2.3-45.zip",
-  "sha256": "ac6dcf22a7e508f26dcaeb449849f6d0b658f3363e06c15943133c1d88e6b1bd",
-  "size": 7534791,
+  "publishedAt": "2026-12-29T16:52:22Z",
+  "downloadURL": "https://github.com/keance1/hongguo-mac/releases/download/v0.2.4/Hongguo-macOS-0.2.4-46.zip",
+  "sha256": "1ca5b16572ed9f4615500ce45c81b39d656156eefcf1a405f66ef4ae9f4ed3e6",
+  "size": 7416791,
   "mirrors": {
-    "gh-proxy": "https://gh-proxy.com/https://github.com/keance1/hongguo-mac/releases/download/v0.2.3/Hongguo-macOS-0.2.3-45.zip",
-    "ghfast": "https://ghfast.top/https://github.com/keance1/hongguo-mac/releases/download/v0.2.3/Hongguo-macOS-0.2.3-45.zip"
+    "gh-proxy": "https://gh-proxy.com/https://github.com/keance1/hongguo-mac/releases/download/v0.2.4/Hongguo-macOS-0.2.4-46.zip",
+    "ghfast": "https://ghfast.top/https://github.com/keance1/hongguo-mac/releases/download/v0.2.4/Hongguo-macOS-0.2.4-46.zip"
   }
 }
