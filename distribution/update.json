@@ -5,10 +5,10 @@
   "releaseNotes": [
     "为 macOS 桌面体验进一步优化，优化窗口多处样式，优化竖屏的控制层功能样式，提供更好的桌面体验。"
   ],
-  "publishedAt": "2026-12-29T17:44:36Z",
+  "publishedAt": "2026-12-29T17:50:57Z",
   "downloadURL": "https://github.com/keance1/hongguo-mac/releases/download/v0.2.4/Hongguo-macOS-0.2.4-46.zip",
-  "sha256": "b41e7ad8eaee3ede9f0b6782245fd2beb9a885752cfbc8069b32f5f294d8fe44",
-  "size": 8135441,
+  "sha256": "d40fbbcc4f128c971430e2e4e4f81880e52d47b44231977e7766bc831e9e36af",
+  "size": 8131277,
   "mirrors": {
     "gh-proxy": "https://gh-proxy.com/https://github.com/keance1/hongguo-mac/releases/download/v0.2.4/Hongguo-macOS-0.2.4-46.zip",
     "ghfast": "https://ghfast.top/https://github.com/keance1/hongguo-mac/releases/download/v0.2.4/Hongguo-macOS-0.2.4-46.zip"
