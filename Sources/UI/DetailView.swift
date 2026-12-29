@@ -102,6 +102,8 @@ struct DetailView: View {
     @State private var showReviews = false
     @State private var showPosterPreview = false
     @StateObject private var reviews = SeriesReviewsModel()
+    @Environment(\.embeddedPanelTheme) private var embeddedPanelTheme
+    private var theme: ThemeColors { embeddedPanelTheme ?? model.appearance }
 
     var body: some View {
         GeometryReader { geometry in
@@ -122,12 +124,24 @@ struct DetailView: View {
                     SeriesReviewsPanel(reviews: reviews, title: drama.title, close: { showReviews = false })
                         .frame(width: wide ? min(430, geometry.size.width * 0.55) : geometry.size.width,
                                height: wide ? geometry.size.height : geometry.size.height * 0.8)
-                        .background(model.appearance.background, in: RoundedRectangle(cornerRadius: 18))
+                        .background {
+                            if embeddedPanelTheme != nil { PlayerPanelSkin.gradient } else { theme.background }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { showReviews = false }
                 }
             }
-        }.appBackground(model.appearance).navigationTitle("剧集详情").navigationBarTitleDisplayMode(.inline)
+        }.background {
+            if embeddedPanelTheme != nil {
+                PlayerPanelSkin.gradient.ignoresSafeArea()
+            } else {
+                theme.background.ignoresSafeArea()
+            }
+        }
+        .toolbarBackground(theme.background, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .navigationTitle("剧集详情").navigationBarTitleDisplayMode(.inline)
             .task(id: drama.id) { await reviews.open(seriesID: drama.id) }
             .task(id: drama.id) {
                 reverseEpisodes = false
@@ -165,8 +179,8 @@ struct DetailView: View {
                 Label("播放第 \(detail.episodes[min(selected, detail.episodes.count - 1)].index) 集", systemImage: "play.fill")
                     .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
             }
-            .buttonStyle(.borderedProminent).tint(model.appearance.accent)
-            .padding(.horizontal, 20).padding(.vertical, 12).background(model.appearance.background)
+            .buttonStyle(.borderedProminent).tint(theme.accent)
+            .padding(.horizontal, 20).padding(.vertical, 12).background(theme.background)
             .accessibilityIdentifier("detail.play")
         }
     }
@@ -211,7 +225,7 @@ struct DetailView: View {
                                     .padding(6)
                             }
                         }
-                        .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(model.isDark ? 0.16 : 0.45), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(theme.dark ? 0.16 : 0.45), lineWidth: 1))
                         .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
                 }
                 .buttonStyle(.plain)
@@ -222,19 +236,19 @@ struct DetailView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(current.title)
                             .font(.title3.bold())
-                            .foregroundStyle(model.appearance.ink)
+                            .foregroundStyle(theme.ink)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 5) {
                             Text(episodesText)
-                                .foregroundStyle(model.appearance.muted)
+                                .foregroundStyle(theme.muted)
                                 .layoutPriority(1)
                             if let watchedCaption {
                                 Text("·")
-                                    .foregroundStyle(model.appearance.muted)
+                                    .foregroundStyle(theme.muted)
                                 Text(watchedCaption)
                                     .fontWeight(.semibold)
-                                    .foregroundStyle(model.appearance.accent)
+                                    .foregroundStyle(theme.accent)
                             }
                         }
                         .font(.caption)
@@ -263,14 +277,14 @@ struct DetailView: View {
                                 image.resizable().scaledToFill()
                                     .frame(width: bg.size.width, height: bg.size.height)
                                     .blur(radius: 28, opaque: true)
-                                    .opacity(model.isDark ? 0.36 : 0.28)
+                                    .opacity(theme.dark ? 0.36 : 0.28)
                                     .clipped()
                             } else {
                                 Color.clear
                             }
                         }
                         LinearGradient(
-                            colors: [model.appearance.background.opacity(0.15), model.appearance.background.opacity(0.75), model.appearance.background],
+                            colors: [theme.background.opacity(0.15), theme.background.opacity(0.75), theme.background],
                             startPoint: .top, endPoint: .bottom
                         )
                     }
@@ -281,7 +295,7 @@ struct DetailView: View {
             VStack(spacing: 8) {
                 favoriteButton
                 if let detail {
-                    FollowSeriesRow(model: model, detail: detail, colors: model.appearance)
+                    FollowSeriesRow(model: model, detail: detail, colors: theme)
                         .id(account.historyOwner)
                 }
             }
@@ -289,23 +303,23 @@ struct DetailView: View {
                 HStack(spacing: 8) {
                     Text(message)
                         .font(.caption)
-                        .foregroundStyle(model.appearance.ink)
+                        .foregroundStyle(theme.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("知道了") { account.clearMessage() }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(model.appearance.accent)
+                        .foregroundStyle(theme.accent)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             if let tags = detail?.tags, !tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(tags, id: \.self) { tag in
-                            Text(tag).font(.caption.weight(.medium)).foregroundStyle(model.appearance.ink)
+                            Text(tag).font(.caption.weight(.medium)).foregroundStyle(theme.ink)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(model.appearance.soft, in: Capsule())
+                                .background(theme.soft, in: Capsule())
                         }
                     }
                 }
@@ -317,8 +331,8 @@ struct DetailView: View {
             }
             let summary = current.summary
             if !summary.isEmpty {
-                VStack(alignment: .leading, spacing: 12) { SectionHeading(title: "故事简介"); Text(summary).font(.subheadline).foregroundStyle(model.appearance.muted).lineSpacing(5).lineLimit(showFullSummary ? nil : 4); if summary.count > 90 { Button(showFullSummary ? "收起" : "展开全部") { showFullSummary.toggle() }.font(.caption.weight(.semibold)).foregroundStyle(model.appearance.accent) } }
-                    .padding(18).background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 18))
+                VStack(alignment: .leading, spacing: 12) { SectionHeading(title: "故事简介"); Text(summary).font(.subheadline).foregroundStyle(theme.muted).lineSpacing(5).lineLimit(showFullSummary ? nil : 4); if summary.count > 90 { Button(showFullSummary ? "收起" : "展开全部") { showFullSummary.toggle() }.font(.caption.weight(.semibold)).foregroundStyle(theme.accent) } }
+                    .padding(18).background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
             }
             if let cast = detail?.cast, !cast.isEmpty { castSection(cast) }
             if loading { ProgressView("正在获取完整选集…").frame(maxWidth: .infinity).padding(30) }
@@ -340,16 +354,16 @@ struct DetailView: View {
                         Button { reverseEpisodes.toggle() } label: {
                             Label(reverseEpisodes ? "倒序" : "正序", systemImage: "arrow.up.arrow.down")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(model.appearance.muted)
+                                .foregroundStyle(theme.muted)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(model.appearance.surface, in: Capsule())
+                                .background(theme.surface, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("detail.episodes.sort")
                     }
                 }
-                SeasonSelector(model: model, detail: detail, works: related, colors: model.appearance) {
+                SeasonSelector(model: model, detail: detail, works: related, colors: theme) {
                     model.play($0)
                 }
                 .id(detail.drama.id)
@@ -358,17 +372,17 @@ struct DetailView: View {
                         ? (progress.episodeIndex >= detail.latestEpisodeIndex
                             ? "已看至最新一集" : "第 \(progress.episodeIndex) 集已看完 · 接着看下一集")
                         : label
-                    Text(caption).font(.caption).foregroundStyle(model.appearance.accent)
+                    Text(caption).font(.caption).foregroundStyle(theme.accent)
                 }
                 if detail.episodes.isEmpty { EmptyStateView(symbol: "film", title: "暂无可播放剧集", message: "可以稍后重试获取选集。") }
                 let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum: 47), spacing: 10)], spacing: 10) {
                     ForEach(displayed, id: \.element.id) { index, episode in
                         Button { selected = index; play(detail, index: index) } label: {
                             Text("\(episode.index)").font(.subheadline.weight(selected == index ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: 46)
-                                .foregroundStyle(selected == index ? .white : model.appearance.ink)
-                                .background(selected == index ? model.appearance.accent : model.appearance.surface, in: RoundedRectangle(cornerRadius: 11))
+                                .foregroundStyle(selected == index ? .white : theme.ink)
+                                .background(selected == index ? theme.accent : theme.surface, in: RoundedRectangle(cornerRadius: 11))
                         }.buttonStyle(.plain)
-                            .episodeMarker(episode, newAfter: baseline, color: selected == index ? .white : model.appearance.accent)
+                            .episodeMarker(episode, newAfter: baseline, color: selected == index ? .white : theme.accent)
                             .id(episode.id)
                     }
                 }
@@ -394,21 +408,21 @@ struct DetailView: View {
             HStack(spacing: 8) {
                 if busy {
                     ProgressView()
-                        .tint(favorite ? model.appearance.accent : model.appearance.ink)
+                        .tint(favorite ? theme.accent : theme.ink)
                 } else {
                     Image(systemName: favorite ? "star.fill" : "star")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(favorite ? model.appearance.accent : model.appearance.ink)
+                        .foregroundStyle(favorite ? theme.accent : theme.ink)
                 }
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(favorite ? model.appearance.accent : model.appearance.ink)
+                    .foregroundStyle(favorite ? theme.accent : theme.ink)
             }
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(favorite ? model.appearance.soft : model.appearance.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(favorite ? theme.soft : theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(favorite ? model.appearance.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+                    .stroke(favorite ? theme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
             )
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -489,19 +503,19 @@ struct DetailView: View {
 
             Text(work.drama.title)
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(model.appearance.ink)
+                .foregroundStyle(theme.ink)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
 
             if work.upcoming {
                 Text(work.releaseText.isEmpty ? "待上线" : work.releaseText)
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(model.appearance.accent)
+                    .foregroundStyle(theme.accent)
                     .lineLimit(1)
             } else {
                 Text("全 \(work.drama.episodeCount) 集")
                     .font(.caption2)
-                    .foregroundStyle(model.appearance.muted)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
             }
         }
@@ -540,7 +554,7 @@ struct DetailView: View {
         }
         .foregroundStyle(reserved ? .white.opacity(0.9) : .white)
         .frame(maxWidth: .infinity).frame(height: 28)
-        .background(reserved ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(model.appearance.accent), in: Capsule())
+        .background(reserved ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(theme.accent), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(reserved ? 0.24 : 0), lineWidth: 0.75))
         .environment(\.colorScheme, .dark)
     }
@@ -556,12 +570,12 @@ struct DetailView: View {
             }
             if let member = cast.first(where: { $0.id == castIntroID }), !member.intro.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(member.nickname).font(.caption.weight(.semibold)).foregroundStyle(model.appearance.accent)
-                    Text(member.intro).font(.caption).foregroundStyle(model.appearance.muted).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                    Text(member.nickname).font(.caption.weight(.semibold)).foregroundStyle(theme.accent)
+                    Text(member.intro).font(.caption).foregroundStyle(theme.muted).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 2).transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(18).background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 18))
+        .padding(18).background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
         .animation(.easeOut(duration: 0.18), value: castIntroID)
     }
 
@@ -572,8 +586,8 @@ struct DetailView: View {
         } label: {
             VStack(spacing: 6) {
                 CastAvatar(member: member, highlighted: castIntroID == member.id)
-                Text(member.nickname).font(.caption.weight(.semibold)).foregroundStyle(model.appearance.ink).lineLimit(1)
-                Text(member.roleName.isEmpty ? "演员" : "饰 \(member.roleName)").font(.caption2).foregroundStyle(model.appearance.muted).lineLimit(1)
+                Text(member.nickname).font(.caption.weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                Text(member.roleName.isEmpty ? "演员" : "饰 \(member.roleName)").font(.caption2).foregroundStyle(theme.muted).lineLimit(1)
             }.frame(width: 72)
         }.buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -611,6 +625,8 @@ private struct StudioWorks: View {
     let studio: String
     let currentID: String
     @EnvironmentObject private var model: AppModel
+    @Environment(\.embeddedPanelTheme) private var embeddedPanelTheme
+    private var theme: ThemeColors { embeddedPanelTheme ?? model.appearance }
     @StateObject private var loader = CatalogLoader()
     @State private var expanded = false
 
@@ -619,12 +635,12 @@ private struct StudioWorks: View {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 8) {
                     Text("制作方 · \(studio)").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(model.appearance.ink).multilineTextAlignment(.leading)
+                        .foregroundStyle(theme.ink).multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                     Text(expanded ? "收起" : "查看作品").font(.caption.weight(.medium))
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.bold())
                 }
-                .foregroundStyle(model.appearance.accent)
+                .foregroundStyle(theme.accent)
                 .frame(minHeight: 46)
                 .contentShape(Rectangle())
             }
@@ -637,7 +653,7 @@ private struct StudioWorks: View {
             }
         }
         .padding(.horizontal, 14)
-        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var works: some View {
@@ -663,11 +679,11 @@ private struct StudioWorks: View {
             } else if loader.hasMore {
                 Button(matches.isEmpty ? "继续查找同制作方作品" : "加载更多作品", action: load)
             } else if matches.isEmpty && loader.hasLoaded {
-                Text("暂未找到其他同制作方作品").font(.footnote).foregroundStyle(model.appearance.muted)
+                Text("暂未找到其他同制作方作品").font(.footnote).foregroundStyle(theme.muted)
             }
         }
         .font(.subheadline)
-        .tint(model.appearance.accent)
+        .tint(theme.accent)
     }
 
     private func load() {

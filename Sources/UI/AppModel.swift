@@ -21,9 +21,33 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 
 /// A layout in one mode. Every screen reads its colors from here.
 struct ThemeColors: Equatable {
+    /// Colors for content embedded in a player overlay panel (brown glass skin).
+    struct PaintedColors: Equatable {
+        let background, surface, ink, muted, accent, soft: Color
+    }
+
     let style: AppTheme
     let dark: Bool
+    private var painted: PaintedColors?
+
+    init(style: AppTheme, dark: Bool) { self.style = style; self.dark = dark }
+    private init(style: AppTheme, dark: Bool, painted: PaintedColors) {
+        self.style = style
+        self.dark = dark
+        self.painted = painted
+    }
+
+    static let playerPanel = ThemeColors(style: .immersive, dark: true, painted: PaintedColors(
+        background: .clear,
+        surface: Color.white.opacity(0.07),
+        ink: Color.white.opacity(0.96),
+        muted: Color.white.opacity(0.68),
+        accent: Color(hex: 0xF08058),
+        soft: Color.white.opacity(0.12)
+    ))
+
     var background: Color {
+        if let painted { return painted.background }
         switch (style, dark) {
         case (.warm, false): return Color(hex: 0xFCF8F4)
         case (.warm, true): return Color(hex: 0x1A1512)
@@ -34,22 +58,27 @@ struct ThemeColors: Equatable {
         }
     }
     var surface: Color {
+        if let painted { return painted.surface }
         guard dark else { return .white }
         switch style { case .warm: return Color(hex: 0x241E1A); case .immersive: return Color(hex: 0x1E1E22); case .cards: return Color(hex: 0x1A1B1F) }
     }
     var ink: Color {
+        if let painted { return painted.ink }
         guard dark else { return style == .immersive ? Color(hex: 0x17171B) : Color(hex: 0x292421) }
         switch style { case .warm: return Color(hex: 0xF5EEE8); case .immersive: return Color(hex: 0xF8F5F0); case .cards: return Color(hex: 0xF2F3F5) }
     }
     var muted: Color {
+        if let painted { return painted.muted }
         guard dark else { return style == .immersive ? Color(hex: 0x62626C) : Color(hex: 0x786E67) }
         switch style { case .warm: return Color(hex: 0xB8ACA3); case .immersive: return Color(hex: 0xB3ACAA); case .cards: return Color(hex: 0xA5A9B1) }
     }
     var accent: Color {
+        if let painted { return painted.accent }
         guard dark else { return Color(hex: 0xC94426) }
         switch style { case .warm: return Color(hex: 0xFF9B7A); case .immersive: return Color(hex: 0xFF805F); case .cards: return Color(hex: 0xFF8A80) }
     }
     var soft: Color {
+        if let painted { return painted.soft }
         guard dark else { return style == .immersive ? Color(hex: 0xFBE9E4) : Color(hex: 0xF5EDE5) }
         switch style { case .warm: return Color(hex: 0x3A241C); case .immersive: return Color(hex: 0x332421); case .cards: return Color(hex: 0x3A1C1A) }
     }

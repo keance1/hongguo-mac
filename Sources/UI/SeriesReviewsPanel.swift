@@ -53,6 +53,8 @@ struct SeriesReviewsPanel: View {
     let title: String
     let close: () -> Void
     @EnvironmentObject private var model: AppModel
+    @Environment(\.embeddedPanelTheme) private var embeddedPanelTheme
+    private var theme: ThemeColors { embeddedPanelTheme ?? model.appearance }
     @State private var request: Task<Void, Never>?
 
     var body: some View {
@@ -60,7 +62,7 @@ struct SeriesReviewsPanel: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("剧评").font(.headline).accessibilityAddTraits(.isHeader)
-                    Text(title).font(.caption).lineLimit(1).foregroundStyle(model.appearance.muted)
+                    Text(title).font(.caption).lineLimit(1).foregroundStyle(theme.muted)
                 }
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }
@@ -70,7 +72,7 @@ struct SeriesReviewsPanel: View {
                 HStack {
                     if let score = reviews.averageScore { Label("\(score.formatted(.number.precision(.fractionLength(0...1)))) 分", systemImage: "star.fill") }
                     if let total = reviews.total { Text("共 \(total) 条") }
-                }.font(.subheadline).foregroundStyle(model.appearance.accent).padding(.bottom, 8)
+                }.font(.subheadline).foregroundStyle(theme.accent).padding(.bottom, 8)
             }
             Divider()
             ScrollView {
@@ -82,14 +84,14 @@ struct SeriesReviewsPanel: View {
                                 Spacer()
                                 if let score = review.score {
                                     Text("\(score.formatted(.number.precision(.fractionLength(0...1)))) 分")
-                                        .font(.caption).foregroundStyle(model.appearance.accent)
+                                        .font(.caption).foregroundStyle(theme.accent)
                                 }
                             }
                             Text(review.text).font(.subheadline)
                             HStack {
                                 if let date = review.date { Text(date, format: .dateTime.year().month().day()) }
                                 if review.likes > 0 { Label("\(review.likes)", systemImage: "hand.thumbsup") }
-                            }.font(.caption).foregroundStyle(model.appearance.muted)
+                            }.font(.caption).foregroundStyle(theme.muted)
                         }
                         Divider()
                     }
@@ -97,7 +99,7 @@ struct SeriesReviewsPanel: View {
                     else if reviews.loading { ProgressView("正在读取剧评").frame(maxWidth: .infinity) }
                     else if reviews.nextOffset != nil { Button("加载更多剧评", action: fetchMore).frame(maxWidth: .infinity, minHeight: 44) }
                     else if reviews.reviews.isEmpty {
-                        Text("暂无可显示的文字剧评").foregroundStyle(model.appearance.muted).frame(maxWidth: .infinity)
+                        Text("暂无可显示的文字剧评").foregroundStyle(theme.muted).frame(maxWidth: .infinity)
                     }
                 }.padding(.vertical, 12)
             }
@@ -117,6 +119,8 @@ struct SeriesReviewStats: View {
     let averageScore: Double?
     let onReviews: () -> Void
     @EnvironmentObject private var model: AppModel
+    @Environment(\.embeddedPanelTheme) private var embeddedPanelTheme
+    private var theme: ThemeColors { embeddedPanelTheme ?? model.appearance }
 
     private var heatValue: String {
         guard let detail else { return "" }
@@ -135,9 +139,9 @@ struct SeriesReviewStats: View {
     }
 
     var body: some View {
-        let cardSurface = model.appearance.surface.opacity(model.isDark ? 0.78 : 0.88)
-        let cardBorder = model.isDark ? Color.white.opacity(0.11) : model.appearance.ink.opacity(0.08)
-        let starTint = model.isDark ? Color(hex: 0xF5B841) : Color(hex: 0xD68910)
+        let cardSurface = theme.surface.opacity(theme.dark ? 0.78 : 0.88)
+        let cardBorder = theme.dark ? Color.white.opacity(0.11) : theme.ink.opacity(0.08)
+        let starTint = theme.dark ? Color(hex: 0xF5B841) : Color(hex: 0xD68910)
 
         VStack(alignment: .leading, spacing: 7) {
             if !heatValue.isEmpty || !favoriteValue.isEmpty {
@@ -145,7 +149,7 @@ struct SeriesReviewStats: View {
                     if !heatValue.isEmpty {
                         DetailMetricCard(
                             symbol: "flame.fill",
-                            symbolTint: model.appearance.accent,
+                            symbolTint: theme.accent,
                             label: "热度",
                             value: heatValue,
                             surface: cardSurface,
@@ -170,10 +174,10 @@ struct SeriesReviewStats: View {
                     HStack(spacing: 5) {
                         Image(systemName: "text.bubble.fill")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(model.appearance.accent)
+                            .foregroundStyle(theme.accent)
                         Text(reviewLabel)
                             .font(.caption.bold())
-                            .foregroundStyle(model.appearance.accent)
+                            .foregroundStyle(theme.accent)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                     }
@@ -184,14 +188,14 @@ struct SeriesReviewStats: View {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .bold))
                     }
-                    .foregroundStyle(model.appearance.accent)
+                    .foregroundStyle(theme.accent)
                 }
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .background(model.appearance.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(theme.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(model.appearance.accent.opacity(0.28), lineWidth: 1)
+                        .stroke(theme.accent.opacity(0.28), lineWidth: 1)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
@@ -209,6 +213,8 @@ private struct DetailMetricCard: View {
     let surface: Color
     let border: Color
     @EnvironmentObject private var model: AppModel
+    @Environment(\.embeddedPanelTheme) private var embeddedPanelTheme
+    private var theme: ThemeColors { embeddedPanelTheme ?? model.appearance }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -218,12 +224,12 @@ private struct DetailMetricCard: View {
                     .foregroundStyle(symbolTint)
                 Text(label)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(model.appearance.muted)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
             }
             Text(value)
                 .font(.subheadline.weight(.heavy))
-                .foregroundStyle(model.appearance.ink)
+                .foregroundStyle(theme.ink)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)

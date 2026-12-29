@@ -157,7 +157,7 @@ struct PlayerScreen: View {
                     PlayerPanelShell(isPresented: $danmakuVisible, anchor: .bottomTrailing,
                                      title: "弹幕设置", preferredHeight: 415) { danmakuSheet }
                     PlayerPanelShell(isPresented: $detailVisible, anchor: .topLeading,
-                                     maxHeightRatio: 0.85, maxWidth: 620, fillsHeight: true) { detailSheet }
+                                     maxHeightRatio: 0.85, maxWidth: 620, fillsHeight: true, paintsBackground: false) { detailSheet }
                 }
             }
             .onChange(of: episodesVisible) { visible in if !visible { startPendingSeason() } }
@@ -1074,8 +1074,12 @@ struct PlayerScreen: View {
     private var detailSheet: some View {
         NavigationStack {
             DetailView(drama: session.detail.drama)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detailVisible = false } } }
-        }.environment(\.colorScheme, session.app.isDark ? .dark : .light).preferredColorScheme(session.app.isDark ? .dark : .light)
+                .toolbarBackground(.hidden, for: .navigationBar)
+        }
+        .environment(\.embeddedPanelTheme, .playerPanel)
+        .tint(ThemeColors.playerPanel.accent)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
     }
 
     private var moreSheet: some View {
@@ -1727,10 +1731,13 @@ private struct PlayerPanelShell<Content: View>: View {
     var maxWidth: CGFloat = 520
     /// 内容可能超出上限的面板（选集、详情）才需要外层滚动；设置类面板贴内容高度。
     var scrolling = false
-    /// 自带上界高度布局的内容（如带 GeometryReader 的详情页）：直接给有界高度，不套 ScrollView。
+    /// 自带高度布局的内容（如带 GeometryReader 的详情页）：直接给有界高度，不套 ScrollView。
     var fillsHeight = false
+    /// 内容自带背景（如整页详情）时不再铺面板渐变，避免双层叠加。
+    var paintsBackground = true
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var contentHeight: CGFloat = 0
 
     private var panelTransition: AnyTransition {
         reduceMotion ? .opacity : .scale(scale: 0.9, anchor: anchor.unitPoint).combined(with: .opacity)
@@ -1781,8 +1788,16 @@ private struct PlayerPanelShell<Content: View>: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: target)
                 } else if scrolling {
-                    ScrollView { content() }
-                        .frame(maxHeight: target)
+                    // 滚动面板按内容实际高度收缩，只有超过上限才滚动，避免少量内容下方大片空白。
+                    let visibleHeight = contentHeight > 0 ? min(contentHeight, target) : target
+                    ScrollView {
+                        content()
+                            .background(GeometryReader { proxy in
+                                Color.clear.preference(key: PanelContentHeightKey.self, value: proxy.size.height)
+                            })
+                    }
+                    .frame(height: visibleHeight)
+                    .onPreferenceChange(PanelContentHeightKey.self) { contentHeight = $0 }
                 } else {
                     // 设置类面板：只取内容自然高度，不吃高度提案
                     content()
@@ -1792,10 +1807,9 @@ private struct PlayerPanelShell<Content: View>: View {
             .frame(maxWidth: .infinity)
         }
         .frame(width: min(size.width - 32, maxWidth))
-        .background(
-            LinearGradient(colors: [Color(hex: 0x543830).opacity(0.88), Color(hex: 0x211A20).opacity(0.94)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-        )
+        .background {
+            if paintsBackground { PlayerPanelSkin.gradient } else { Color.clear }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .compositingGroup()
         .shadow(color: .black.opacity(0.70), radius: 2, x: 0, y: 1)
@@ -1804,4 +1818,9 @@ private struct PlayerPanelShell<Content: View>: View {
         .padding(16)
     }
 
+}
+
+private struct PanelContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

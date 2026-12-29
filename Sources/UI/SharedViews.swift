@@ -1,5 +1,26 @@
 import SwiftUI
 
+/// Shared skin for every player overlay panel and content embedded in it.
+enum PlayerPanelSkin {
+    static let gradient = LinearGradient(
+        colors: [Color(hex: 0x543830).opacity(0.88), Color(hex: 0x211A20).opacity(0.94)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    static let accent = Color(hex: 0xF08058)
+}
+
+private struct EmbeddedPanelThemeKey: EnvironmentKey {
+    static let defaultValue: ThemeColors? = nil
+}
+
+extension EnvironmentValues {
+    /// Set when a page is rendered inside a player overlay panel and must follow its skin.
+    var embeddedPanelTheme: ThemeColors? {
+        get { self[EmbeddedPanelThemeKey.self] }
+        set { self[EmbeddedPanelThemeKey.self] = newValue }
+    }
+}
+
 struct PosterView: View {
     let drama: Drama
     var ratio: CGFloat = 0.7
@@ -101,12 +122,14 @@ struct FailureView: View {
     let message: String
     let retry: () -> Void
     @EnvironmentObject private var model: AppModel
+    @Environment(\.embeddedPanelTheme) private var embeddedTheme
+    private var theme: ThemeColors { embeddedTheme ?? model.appearance }
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "wifi.exclamationmark").font(.system(size: 27)).foregroundStyle(model.appearance.muted)
-            Text(message).font(.subheadline).foregroundStyle(model.appearance.muted).multilineTextAlignment(.center).textSelection(.enabled)
-            Button("重新加载", action: retry).buttonStyle(.borderedProminent).tint(model.appearance.accent)
-        }.frame(maxWidth: .infinity).padding(24).background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 18))
+            Image(systemName: "wifi.exclamationmark").font(.system(size: 27)).foregroundStyle(theme.muted)
+            Text(message).font(.subheadline).foregroundStyle(theme.muted).multilineTextAlignment(.center).textSelection(.enabled)
+            Button("重新加载", action: retry).buttonStyle(.borderedProminent).tint(theme.accent)
+        }.frame(maxWidth: .infinity).padding(24).background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -115,11 +138,13 @@ struct EmptyStateView: View {
     let title: String
     let message: String
     @EnvironmentObject private var model: AppModel
+    @Environment(\.embeddedPanelTheme) private var embeddedTheme
+    private var theme: ThemeColors { embeddedTheme ?? model.appearance }
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 38, weight: .light)).foregroundStyle(model.appearance.accent.opacity(0.7))
-            Text(title).font(.headline).foregroundStyle(model.appearance.ink)
-            Text(message).font(.subheadline).foregroundStyle(model.appearance.muted).multilineTextAlignment(.center)
+            Image(systemName: symbol).font(.system(size: 38, weight: .light)).foregroundStyle(theme.accent.opacity(0.7))
+            Text(title).font(.headline).foregroundStyle(theme.ink)
+            Text(message).font(.subheadline).foregroundStyle(theme.muted).multilineTextAlignment(.center)
         }.frame(maxWidth: .infinity).padding(.vertical, 46).padding(.horizontal, 20)
     }
 }
@@ -169,8 +194,10 @@ struct SectionHeading: View {
     let title: String
     var subtitle: String? = nil
     @EnvironmentObject private var model: AppModel
+    @Environment(\.embeddedPanelTheme) private var embeddedTheme
+    private var theme: ThemeColors { embeddedTheme ?? model.appearance }
     var body: some View {
-        HStack(alignment: .firstTextBaseline) { Text(title).font(.title3.bold()).foregroundStyle(model.appearance.ink); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(model.appearance.muted) }; Spacer() }
+        HStack(alignment: .firstTextBaseline) { Text(title).font(.title3.bold()).foregroundStyle(theme.ink); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(theme.muted) }; Spacer() }
     }
 }
 
