@@ -35,7 +35,7 @@ struct RoundedPlayIcon: View {
     }
 }
 
-/// Ultra-thin 2pt portrait progress bar that thickens to 4pt with a thumb while dragging.
+/// Ultra-thin 2pt player progress bar (portrait and landscape) that thickens to 4pt with a thumb while dragging.
 struct ThinPortraitSeekBar: View {
     let value: Double
     let duration: Double
@@ -60,7 +60,7 @@ struct ThinPortraitSeekBar: View {
                     .fill(Color.white.opacity(0.24))
                     .frame(height: trackHeight)
                 Capsule()
-                    .fill(dragging ? Color(hex: 0xF08058) : Color.white.opacity(enabled ? 0.92 : 0.35))
+                    .fill(PlayerPanelSkin.accent.opacity(enabled ? 1 : 0.35))
                     .frame(width: max(0, fillWidth), height: trackHeight)
                 if dragging {
                     Circle()

@@ -1019,7 +1019,19 @@ struct PlayerScreen: View {
         VStack(alignment: .leading, spacing: compact ? 6 : 13) {
             HStack(spacing: 10) {
                 Text(timeLabel(session.scrubbing ? session.previewPosition : session.position)).font(.caption.monospacedDigit()).frame(minWidth: 36)
-                Slider(value: Binding(get: { session.scrubbing ? session.previewPosition : session.position }, set: { session.previewPosition = $0 }), in: 0...max(session.duration, 1), onEditingChanged: session.setSeeking).tint(Color(hex: 0xF08058)).disabled(session.duration <= 0).accessibilityLabel("播放进度")
+                ThinPortraitSeekBar(
+                    value: session.scrubbing ? session.previewPosition : session.position,
+                    duration: session.duration,
+                    enabled: session.duration > 0 && session.error == nil,
+                    onScrubChanged: { next in
+                        if !session.scrubbing { session.setSeeking(true) }
+                        session.previewPosition = next
+                    },
+                    onScrubEnded: { next in
+                        session.previewPosition = next
+                        if session.scrubbing { session.setSeeking(false) }
+                    }
+                ).frame(maxWidth: .infinity)
                 Text(timeLabel(session.duration)).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.6)).frame(minWidth: 36)
             }
             HStack(spacing: 8) {
