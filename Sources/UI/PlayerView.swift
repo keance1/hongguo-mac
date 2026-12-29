@@ -157,7 +157,7 @@ struct PlayerScreen: View {
                     PlayerPanelShell(isPresented: $danmakuVisible, anchor: .bottomTrailing,
                                      title: "弹幕设置", preferredHeight: 415) { danmakuSheet }
                     PlayerPanelShell(isPresented: $detailVisible, anchor: .topLeading,
-                                     maxHeightRatio: 0.85, maxWidth: 620, scrolling: true) { detailSheet }
+                                     maxHeightRatio: 0.85, maxWidth: 620, fillsHeight: true) { detailSheet }
                 }
             }
             .onChange(of: episodesVisible) { visible in if !visible { startPendingSeason() } }
@@ -1074,6 +1074,7 @@ struct PlayerScreen: View {
     private var detailSheet: some View {
         NavigationStack {
             DetailView(drama: session.detail.drama)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detailVisible = false } } }
         }.environment(\.colorScheme, session.app.isDark ? .dark : .light).preferredColorScheme(session.app.isDark ? .dark : .light)
     }
 
@@ -1726,6 +1727,8 @@ private struct PlayerPanelShell<Content: View>: View {
     var maxWidth: CGFloat = 520
     /// 内容可能超出上限的面板（选集、详情）才需要外层滚动；设置类面板贴内容高度。
     var scrolling = false
+    /// 自带上界高度布局的内容（如带 GeometryReader 的详情页）：直接给有界高度，不套 ScrollView。
+    var fillsHeight = false
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1772,7 +1775,12 @@ private struct PlayerPanelShell<Content: View>: View {
                 .padding(.bottom, 4)
             }
             Group {
-                if scrolling {
+                if fillsHeight {
+                    // ScrollView 会给子视图无界高度，GeometryReader 会塌成 0；有界高度才量得出布局
+                    content()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: target)
+                } else if scrolling {
                     ScrollView { content() }
                         .frame(maxHeight: target)
                 } else {
