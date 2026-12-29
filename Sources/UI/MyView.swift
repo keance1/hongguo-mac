@@ -33,13 +33,17 @@ struct MyView: View {
                                 bentoSection(width: bentoWidth)
                             }
                             .frame(maxWidth: .infinity)
-                            menuCard
-                                .frame(maxWidth: .infinity)
+                            VStack(spacing: 16) {
+                                menuCard
+                                aboutSection
+                            }
+                            .frame(maxWidth: .infinity)
                         }
                     } else {
                         accountCard
                         bentoSection(width: bentoWidth)
                         menuCard
+                        aboutSection
                     }
                 }
                 .padding(.horizontal, 20)
@@ -271,24 +275,24 @@ struct MyView: View {
             Divider().padding(.leading, 62)
 
             NavigationLink {
-                AboutView()
+                UpdateView()
             } label: {
                 menuRow(
-                    title: "关于软件",
-                    subtitle: aboutSubtitle,
-                    symbol: "info.circle",
+                    title: "检查更新",
+                    subtitle: updateRowSubtitle,
+                    symbol: "arrow.triangle.2.circlepath",
                     showDot: updates.hasPendingUpdate
                 ) {
-                    aboutTrailingBadge
+                    updateTrailingBadge
                 }
             }
-            .accessibilityIdentifier("my.about")
+            .accessibilityIdentifier("my.updates")
         }
         .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
         .buttonStyle(.plain)
     }
 
-    private var aboutSubtitle: String {
+    private var updateRowSubtitle: String {
         if updates.phase == .downloading {
             let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
             return "正在下载更新包 \(pct)%"
@@ -297,13 +301,13 @@ struct MyView: View {
             return "v\(manifest.version) 已校验就绪 · 点此导出"
         }
         if updates.hasPendingUpdate, let manifest = updates.manifest {
-            return "发现新版本 v\(manifest.version) · 版本与许可"
+            return "发现新版本 v\(manifest.version) · 点此查看"
         }
-        return "有个果 v\(appShortVersion) · 检查更新"
+        return "当前 v\(appShortVersion) · 检查是否有新版本"
     }
 
     @ViewBuilder
-    private var aboutTrailingBadge: some View {
+    private var updateTrailingBadge: some View {
         if updates.phase == .downloading {
             let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
             Text("下载 \(pct)%")
@@ -376,6 +380,84 @@ struct MyView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 15)
         .contentShape(Rectangle())
+    }
+    /// 关于信息直接展示在「我的」页面底部，不再通过「关于软件」入口跳转。
+    private var aboutSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Image("HawthornLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 48, height: 48)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("有个果")
+                        .font(.headline)
+                        .foregroundStyle(model.appearance.ink)
+                    Text("\(platformLabel) \(appVersionText)")
+                        .font(.caption)
+                        .foregroundStyle(model.appearance.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+
+            Divider().padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                aboutLinkRow(title: "GitHub 地址", value: "keance1/hongguo-mac", url: "https://github.com/keance1/hongguo-mac")
+                aboutLinkRow(title: "iOS 原版项目", value: "OOIUa/hongguo-ios", url: "https://github.com/OOIUa/hongguo-ios")
+                aboutLinkRow(title: "Android 原项目", value: "OOIUa/hongguo-android", url: "https://github.com/OOIUa/hongguo-android")
+                HStack {
+                    Text("开源许可")
+                        .font(.subheadline)
+                        .foregroundStyle(model.appearance.ink)
+                    Spacer()
+                    Text("GPL-3.0-only")
+                        .font(.caption)
+                        .foregroundStyle(model.appearance.muted)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+
+            Divider().padding(.horizontal, 16)
+
+            Text("macOS 版基于 OOIUa 原版《有个果》移植开发，提供更好的桌面体验；分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
+                .font(.caption)
+                .foregroundStyle(model.appearance.muted)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(16)
+        }
+        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .accessibilityIdentifier("my.aboutSection")
+    }
+
+    private func aboutLinkRow(title: String, value: String, url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(model.appearance.ink)
+                Spacer()
+                Text(value)
+                    .font(.caption)
+                    .foregroundStyle(model.appearance.muted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var platformLabel: String {
+        #if targetEnvironment(macCatalyst)
+        "macOS"
+        #else
+        "iOS"
+        #endif
     }
 }
 
@@ -473,168 +555,7 @@ private struct ContinueWatchingSurface: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
-}
 
-/// 关于软件：品牌版本卡 + 检查更新与全能签源 / 启动查新 / 更新线路 + 开源许可。
-struct AboutView: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject private var updates = UpdateService.shared
-
-    private var updateSubtitle: String {
-        switch updates.phase {
-        case .checking:
-            return "正在检查新版本…"
-        case .downloading:
-            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
-            return "正在下载并校验更新包 \(pct)%"
-        case .ready:
-            if let manifest = updates.manifest {
-                return "v\(manifest.version) 已校验就绪，点此导出"
-            }
-            return "安装包已校验就绪，点此导出"
-        case .available:
-            if let manifest = updates.manifest {
-                return "发现新版 v\(manifest.version)，点此查看与下载"
-            }
-            return "发现新版本"
-        case .current:
-            return "当前已是最新版本"
-        case .unsupported, .failed:
-            return updates.message
-        case .idle:
-            return "检查新版本"
-        }
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 16) {
-                    Image("BrandLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 60, height: 60)
-                        .background(Color(hex: 0xFFF9F6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("有个果")
-                            .font(.title3.bold())
-                        Text("iOS \(appVersionText)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-
-            Section {
-                NavigationLink {
-                    UpdateView()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "arrow.down.app.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(model.appearance.accent.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("检查更新")
-                                .font(.body.weight(.medium))
-                            Text(updateSubtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 6)
-
-                        if updates.phase == .checking {
-                            ProgressView().controlSize(.small)
-                        } else if updates.phase == .downloading {
-                            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
-                            Text("\(pct)%")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(model.appearance.accent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(model.appearance.soft, in: Capsule())
-                        } else if updates.phase == .ready {
-                            Text("导出")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.green, in: Capsule())
-                        } else if updates.hasPendingUpdate {
-                            Text("NEW")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(model.appearance.accent, in: Capsule())
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .accessibilityIdentifier("about.updates")
-
-                Toggle("启动时检查更新", isOn: $updates.checksOnLaunch)
-                    .accessibilityIdentifier("about.launchCheck")
-
-                Toggle("参与 Beta 版本更新", isOn: $updates.includeBeta)
-                    .disabled(updates.busy)
-                    .accessibilityIdentifier("about.betaUpdates")
-
-                Picker("更新线路", selection: $updates.route) {
-                    ForEach(UpdateRoute.allCases) { route in
-                        Text(route.title).tag(route)
-                    }
-                }
-                .disabled(updates.busy)
-                .accessibilityIdentifier("about.route")
-            } header: {
-                Text("版本更新")
-            } footer: {
-                Text("开启后每次启动静默检查新版本；自动线路依次尝试官方 GitHub、gh-proxy、ghfast 和 gh.monlor。")
-            }
-
-            Section {
-                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-ios")!) {
-                    HStack {
-                        Text("开源项目与发布页")
-                            .foregroundStyle(model.appearance.ink)
-                        Spacer()
-                        Text("OOIUa/hongguo-ios")
-                            .font(.caption)
-                            .foregroundStyle(model.appearance.muted)
-                    }
-                }
-                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-android")!) {
-                    HStack {
-                        Text("Android 原项目")
-                            .foregroundStyle(model.appearance.ink)
-                        Spacer()
-                        Text("OOIUa/hongguo-android")
-                            .font(.caption)
-                            .foregroundStyle(model.appearance.muted)
-                    }
-                }
-                LabeledContent("开源许可", value: "GPL-3.0-only")
-            } header: {
-                Text("开源与许可")
-            } footer: {
-                Text("本项目基于有个果 Android 移植，分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .appBackground(model.appearance)
-        .tint(model.appearance.accent)
-        .navigationTitle("关于软件")
-        .navigationBarTitleDisplayMode(.inline)
-        .secondaryPage()
-    }
 }
 
 private var appShortVersion: String {

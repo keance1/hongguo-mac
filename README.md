@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](LICENSE) [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Catalyst-000000?logo=apple&logoColor=white)](#mac-版特性) [![Upstream](https://img.shields.io/badge/upstream-OOIUa%2Fhongguo--ios-F15A2B)](https://github.com/OOIUa/hongguo-ios)
 
-[Mac 版特性](#mac-版特性) · [构建](#构建mac) · [Hammerspoon 模块](#hammerspoon-模块可选) · [更新清单](#更新清单) · [功能一览](#功能一览)
+[Mac 版特性](#mac-版特性) · [构建](#构建mac) · [Hammerspoon 模块](#hammerspoon-模块可选) · [功能一览](#功能一览)
 
 </div>
 
@@ -58,17 +58,6 @@ open /Applications/Hongguo.app
 | `⌥⌘A` | 自动贴合开关 |
 
 app 把当前视频画面尺寸写到 `/tmp/hongguo-player.txt`（`宽 高 是否在播放页`），模块每 0.3 秒读一次，几乎零开销；只在播放页生效，手动改窗停稳 0.5 秒后复贴。
-
-## 更新清单
-
-应用内「我的 → 关于软件 → 检查更新」读取本仓库的 `distribution/update.json`：
-
-- 官方直连：`https://raw.githubusercontent.com/keance1/hongguo-mac/main/distribution/update.json`
-- 加速线路：给上面的地址分别加 `https://gh-proxy.com/`、`https://ghfast.top/`、`https://gh.monlor.com/` 前缀
-
-Release 同时提供两种产物：`Hongguo-macOS-<version>-<build>.dmg`（手动安装：打开后把有个果拖进「应用程序」）和同名 `.zip`（供应用内更新下载；更新管道按 ZIP 头与大小/SHA-256 校验）。
-
-清单字段（`version` / `build` / `minimumOSVersion` / `releaseNotes` / `publishedAt` / `downloadURL` / `sha256` / `size` / `mirrors`）与上游一致；`downloadURL` 指向本仓库 Release 的安装包（`.zip` 或 `.ipa` 均可），应用下载后会校验大小与 SHA-256 再允许导出。发新版时：改 `Configuration/Release.json` 的 `version`、`build`、`releaseNotes` → 重新构建 → 建 tag `v<版本>` 并上传 `Hongguo-macOS-<版本>-<build>.zip` → 用 `hdiutil` 打成 `Hongguo-macOS-<version>-<build>.dmg`（内含 app 与 Applications 链接），再按实际 zip 大小与 SHA-256 更新 `distribution/update.json`。上游 iOS 专用的发布脚本（`scripts/release*.sh`、`scripts/generate-feeds.py`、`RELEASING.md`）是上游遗留，本分支不适用。
 
 ## 功能一览
 
@@ -186,7 +175,7 @@ bash scripts/test-progressive-live.sh --live
 
 ## 发布
 
-Mac 分支不提供 iOS 无签名 IPA 与全能签软件源，发布流程见上文「更新清单」。
+Mac 分支不提供 iOS 无签名 IPA 与全能签软件源。
 
 ## 开源与来源
 

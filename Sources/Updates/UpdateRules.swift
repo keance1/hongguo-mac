@@ -13,9 +13,10 @@ enum UpdateRoute: String, CaseIterable, Identifiable, Sendable {
         case .ghMonlor: return "gh.monlor"
         }
     }
-    static let concreteRoutes: [UpdateRoute] = [.github, .ghProxy, .ghfast, .ghMonlor]
+    static let concreteRoutes: [UpdateRoute] = [.github]
     static let proxyRoutes: [UpdateRoute] = [.ghProxy, .ghfast, .ghMonlor]
-    var candidates: [UpdateRoute] { self == .automatic ? Self.concreteRoutes : [self] }
+    /// 仅使用官方 GitHub 线路，不再提供线路切换。
+    var candidates: [UpdateRoute] { [.github] }
     var prefix: String {
         switch self {
         case .ghProxy: return "https://gh-proxy.com/"

@@ -55,7 +55,7 @@ final class UpdateService: ObservableObject {
         currentBuild = Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
         let version = ProcessInfo.processInfo.operatingSystemVersion
         systemVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
-        route = UpdateRoute(rawValue: UserDefaults.standard.string(forKey: "updates.route") ?? "automatic") ?? .automatic
+        route = .github
         checksOnLaunch = UserDefaults.standard.object(forKey: "updates.checkOnLaunch") as? Bool ?? true
         includeBeta = UserDefaults.standard.bool(forKey: "updates.includeBeta")
         directory = Self.cacheDirectory

@@ -1,6 +1,24 @@
 import SwiftUI
 import UserNotifications
 
+/// 原生「关于」面板无法放入完整品牌图与自定义内容，改为自绘关于卡片，由应用菜单「关于有个果」打开。
+@MainActor
+final class AboutPresenter: ObservableObject {
+    static let shared = AboutPresenter()
+    @Published var visible = false
+    private init() {}
+    func show() { visible = true }
+}
+
+/// 应用菜单「检查更新…」与我的页共用检查更新页面，菜单命令触发时以弹层呈现。
+@MainActor
+final class UpdatePresenter: ObservableObject {
+    static let shared = UpdatePresenter()
+    @Published var visible = false
+    private init() {}
+    func show() { visible = true }
+}
+
 @main
 struct HongguoApp: App {
     /// Supplies the orientation lock used by 全屏观看.
@@ -23,6 +41,10 @@ struct HongguoApp: App {
     #if targetEnvironment(macCatalyst)
     /// Bare arrow keys only reach the app as menu commands; SwiftUI owns the menu bar here.
     @CommandsBuilder private var playbackCommands: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("关于有个果") { AboutPresenter.shared.show() }
+            Button("检查更新…") { UpdatePresenter.shared.show() }
+        }
         CommandMenu("播放控制") {
             Button("上一集") { keyRouter.step(-1) }
                 .keyboardShortcut(.upArrow, modifiers: .option)
@@ -58,6 +80,8 @@ struct RootView: View {
     @State private var welcomeVisible = false
     @State private var pendingTheme = AppTheme.immersive
     @ObservedObject private var reservations = LocalReservations.shared
+    @ObservedObject private var about = AboutPresenter.shared
+    @ObservedObject private var updateSheet = UpdatePresenter.shared
 
     var body: some View {
         RootTabView(selection: model.tabSelection)
@@ -86,6 +110,134 @@ struct RootView: View {
                                     set: { reservations.showReservations = $0 })) {
             NavigationStack { NewDramaCalendarView(showReservations: true) }
                 .environmentObject(model).environmentObject(library)
+        }
+        .overlay { aboutOverlay }
+        .sheet(isPresented: $updateSheet.visible) {
+            NavigationStack {
+                UpdateView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { updateSheet.visible = false } } }
+            }
+            .environmentObject(model)
+            .environmentObject(library)
+        }
+    }
+
+    @ViewBuilder private var aboutOverlay: some View {
+        if about.visible {
+            ZStack {
+                Color.black.opacity(0.35).ignoresSafeArea()
+                    .onTapGesture { about.visible = false }
+                AboutCard()
+            }
+            .transition(.opacity)
+            .zIndex(100)
+        }
+    }
+
+    /// 精简版关于卡片：完整山楂图标、版本、简介、链接与检查更新/关闭按钮。
+    private struct AboutCard: View {
+        @ObservedObject private var about = AboutPresenter.shared
+        @ObservedObject private var updates = UpdateService.shared
+        @State private var sharing: UpdateShareItem?
+
+        private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0" }
+        private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
+
+        private var statusText: String? {
+            switch updates.phase {
+            case .idle: return nil
+            case .checking: return "正在检查更新…"
+            case .current: return "当前已是最新版本"
+            case .available:
+                if let m = updates.manifest { return "发现新版本 \(m.version)（\(m.build)）" }
+                return "发现新版本"
+            case .downloading: return "正在下载并校验 \(Int((min(max(updates.progress, 0), 1) * 100).rounded()))%"
+            case .ready: return "安装包已校验就绪"
+            case .unsupported, .failed: return updates.message
+            }
+        }
+
+        private var primaryTitle: String {
+            switch updates.phase {
+            case .checking: return "检查中…"
+            case .available: return "下载并校验"
+            case .downloading: return "取消下载"
+            case .ready: return "导出安装包"
+            default: return "检查更新"
+            }
+        }
+
+        private func primaryAction() {
+            switch updates.phase {
+            case .checking: break
+            case .available: updates.download()
+            case .downloading: updates.cancel()
+            case .ready: if let file = updates.verifiedFile { sharing = UpdateShareItem(file: file) }
+            default: updates.check()
+            }
+        }
+
+        var body: some View {
+            VStack(spacing: 7) {
+                Image("HawthornLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
+                Text("有个果")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(Color(.label))
+                Text("macOS 版 · \(version) (\(build))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Divider().padding(.vertical, 3)
+                Text("基于 OOIUa 原版《有个果》开发的 macOS 版，提供更好的桌面体验。")
+                    .font(.system(size: 11))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link(destination: URL(string: "https://github.com/keance1/hongguo-mac")!) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "link")
+                        Text("github.com/keance1/hongguo-mac")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                }
+                .accessibilityLabel("GitHub 地址 github.com/keance1/hongguo-mac")
+                if let statusText {
+                    Text(statusText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(updates.phase == .failed ? Color.red : Color.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    Button(action: primaryAction) {
+                        Text(primaryTitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(minWidth: 78, minHeight: 26)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(hex: 0xE8663C))
+                    .disabled(updates.phase == .checking)
+                    .accessibilityIdentifier("about.checkUpdates")
+                    Button { about.visible = false } label: {
+                        Text("关闭")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(minWidth: 50, minHeight: 26)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("about.close")
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .frame(width: 264)
+            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .shadow(color: .black.opacity(0.26), radius: 24, y: 10)
+            .padding(20)
+            .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
         }
     }
 

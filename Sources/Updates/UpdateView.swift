@@ -12,20 +12,16 @@ struct UpdateView: View {
         Form {
             Section {
                 LabeledContent("当前版本", value: "\(service.currentVersion)（\(service.currentBuild)）")
-                Picker("更新线路", selection: $service.route) {
-                    ForEach(UpdateRoute.allCases) { route in Text(route.title).tag(route) }
-                }.disabled(service.busy).accessibilityIdentifier("updates.route")
                 Button { service.check() } label: {
                     HStack { Label("检查更新", systemImage: "arrow.clockwise"); Spacer(); if service.phase == .checking { ProgressView() } }
                 }.disabled(service.busy).accessibilityIdentifier("updates.check")
                 Text(service.message).font(.subheadline).foregroundStyle(service.phase == .failed ? Color.red : model.appearance.muted)
                     .accessibilityIdentifier("updates.status")
-                if let route = service.usedRoute { Text("本次使用：\(route.title)").font(.caption).foregroundStyle(.secondary) }
                 if service.phase == .checking { Button("取消检查", role: .cancel) { service.cancel() }.accessibilityIdentifier("updates.cancel") }
                 Toggle("启动时检查更新", isOn: $service.checksOnLaunch).accessibilityIdentifier("updates.launchCheck")
                 Toggle("参与 Beta 版本更新", isOn: $service.includeBeta).disabled(service.busy).accessibilityIdentifier("updates.betaToggle")
             } header: { Text("版本更新") } footer: {
-                Text("开启启动检查后会在后台读取更新说明，发现新版本时弹窗提示；开启 Beta 后会同时检查最新预发布测试版。自动线路依次尝试官方 GitHub、gh-proxy、ghfast 和 gh.monlor；手动线路使用所选服务。")
+                Text("开启启动检查后会在后台读取更新说明，发现新版本时弹窗提示；开启 Beta 后会同时检查最新预发布测试版。更新统一从官方 GitHub 获取。")
             }
 
             if let manifest = service.manifest {
@@ -67,8 +63,8 @@ struct UpdateView: View {
     }
 }
 
-private struct UpdateShareItem: Identifiable { let id = UUID(); let file: URL }
-private struct UpdateShareSheet: UIViewControllerRepresentable {
+struct UpdateShareItem: Identifiable { let id = UUID(); let file: URL }
+struct UpdateShareSheet: UIViewControllerRepresentable {
     let file: URL
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [file], applicationActivities: nil) }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) { }
