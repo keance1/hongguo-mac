@@ -690,7 +690,11 @@ private struct LaunchUpdatePrompt: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("发现新版本", isPresented: alertVisible, presenting: release) { manifest in
-                Button("查看更新") { release = nil; UpdateService.shared.presentDetail() }
+                Button("查看更新") {
+                    release = nil
+                    // 等系统弹窗收起后再呈现更新内容，避免在弹窗消失动画中插入视图导致布局错位。
+                    DispatchQueue.main.async { UpdateService.shared.presentDetail() }
+                }
                 Button("忽略此版本") { UpdateService.shared.ignore(manifest); release = nil }
                 Button("稍后", role: .cancel) { release = nil }
             } message: { manifest in Text(summary(manifest)) }

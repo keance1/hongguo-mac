@@ -109,7 +109,6 @@ struct UpdateDetailOverlay: View {
                         if !service.busy && !service.installing { service.dismissDetail() }
                     }
                 card(maxWidth: min(520, geo.size.width - 48), maxHeight: min(520, max(240, geo.size.height - 48)))
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
         }
         .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
@@ -119,10 +118,12 @@ struct UpdateDetailOverlay: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
-                bodyContent
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 10) {
+                    bodyContent
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider().overlay(theme.separator)
             footer
@@ -171,7 +172,6 @@ struct UpdateDetailOverlay: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.top, 8)
         } else {
             Text(service.message)
                 .font(.subheadline)
