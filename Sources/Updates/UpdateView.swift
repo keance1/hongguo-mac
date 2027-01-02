@@ -55,7 +55,11 @@ struct UpdateView: View {
                         Button("清理已下载的安装包", role: .destructive) { service.discardFile() }
                     }
                 } header: { Text("更新内容") } footer: {
+                    #if targetEnvironment(macCatalyst)
+                    Text("下载并通过 SHA-256 校验后会自动覆盖安装并重启；自动安装失败时可导出安装包手动处理。")
+                    #else
                     Text("此安装包未签名，导出后自行处理。")
+                    #endif
                 }
             }
 
@@ -157,7 +161,7 @@ struct UpdateInlineSettingsView: View {
                             .accessibilityIdentifier("updates.export")
                         Button("清理已下载的安装包", role: .destructive) { service.discardFile() }
                     }
-                    Text("此安装包未签名，导出后自行处理。")
+                    Text(installHint)
                         .font(.system(size: 12))
                         .foregroundStyle(model.appearance.muted)
                         .padding(.top, 2)
@@ -167,6 +171,14 @@ struct UpdateInlineSettingsView: View {
             }
         }
         .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
+    }
+
+    private var installHint: String {
+        #if targetEnvironment(macCatalyst)
+        return "下载并通过 SHA-256 校验后会自动覆盖安装并重启；自动安装失败时可导出安装包手动处理。"
+        #else
+        return "此安装包未签名，导出后自行处理。"
+        #endif
     }
 
     private func updateRow(_ title: String, _ value: String) -> some View {

@@ -231,9 +231,26 @@ final class UpdateService: ObservableObject {
                     let readable = self.directory.appendingPathComponent(manifest.exportFilename)
                     do { try FileManager.default.moveItem(at: file, to: readable) }
                     catch { try? FileManager.default.removeItem(at: file); throw UpdateError.storage }
-                    self.verifiedFile = readable; self.usedRoute = line; self.progress = 1; self.phase = .ready
+                    self.verifiedFile = readable; self.usedRoute = line; self.progress = 1
+                    #if targetEnvironment(macCatalyst)
+                    do {
+                        try MacUpdateInstaller.scheduleInstall(zip: readable)
+                        self.phase = .ready
+                        self.message = "校验通过，正在重启并安装更新…"
+                        self.operation = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { exit(0) }
+                        return
+                    } catch {
+                        self.phase = .ready
+                        self.message = "校验通过，但自动安装失败：\(error.localizedDescription)。请点击导出安装包手动安装。"
+                        self.operation = nil
+                        return
+                    }
+                    #else
+                    self.phase = .ready
                     self.message = Self.verifiedMessage
                     self.operation = nil; return
+                    #endif
                 } catch is CancellationError { try? FileManager.default.removeItem(at: destination); return }
                 catch { try? FileManager.default.removeItem(at: destination); failure = error }
             }
