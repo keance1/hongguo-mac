@@ -45,9 +45,11 @@ struct FollowSeriesRow: View {
                     .fixedSize()
                     .foregroundStyle(following ? colors.ink : colors.accent)
                     .padding(.horizontal, 13).padding(.vertical, 8)
-                    .background(following ? colors.surface : colors.soft, in: Capsule())
+                    .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                        .stroke(colors.accent, lineWidth: 1))
                     .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(following ? "取消追更" : "追更")
@@ -109,46 +111,72 @@ struct DetailView: View {
     private var embeddedRoot: Bool { embeddedPanelTheme != nil && embeddedDetailDepth == 0 }
 
     var body: some View {
-        GeometryReader { geometry in
-            let wide = geometry.size.width >= 640 || (geometry.size.width >= 600 && geometry.size.width > geometry.size.height)
-            ZStack(alignment: wide ? .trailing : .bottom) {
-                HStack(alignment: .top, spacing: 0) {
-                    if wide {
-                        ScrollView { information.padding(16) }.frame(width: geometry.size.width * 0.47)
-                        Divider()
-                    }
-                    episodeScroll(wide: wide).frame(maxWidth: .infinity)
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) { playButton }
-                .accessibilityHidden(showReviews)
-                if showReviews {
-                    Color.black.opacity(0.28).ignoresSafeArea().onTapGesture { showReviews = false }
-                        .accessibilityHidden(true)
-                    SeriesReviewsPanel(reviews: reviews, title: drama.title, close: { showReviews = false })
-                        .frame(width: wide ? min(430, geometry.size.width * 0.55) : geometry.size.width,
-                               height: wide ? geometry.size.height : geometry.size.height * 0.8)
-                        .background {
-                            if embeddedPanelTheme != nil { PlayerPanelSkin.gradient } else { theme.background }
+        Group {
+            if compact {
+                // 浮窗内：单栏、无选集区块，尺寸贴内容。
+                ZStack {
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            information
+                                .padding(EdgeInsets(top: 2, leading: 12, bottom: 12, trailing: 12))
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
-                        .accessibilityAddTraits(.isModal)
-                        .accessibilityAction(.escape) { showReviews = false }
+                        playButton
+                    }
+                    .frame(maxWidth: .infinity)
+                    if showReviews {
+                        Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { showReviews = false }
+                            .accessibilityHidden(true)
+                        SeriesReviewsPanel(reviews: reviews, title: drama.title, close: { showReviews = false })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(theme.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(6)
+                            .accessibilityAddTraits(.isModal)
+                            .accessibilityAction(.escape) { showReviews = false }
+                    }
+                }
+            } else {
+                GeometryReader { geometry in
+                    let wide = geometry.size.width >= 640 || (geometry.size.width >= 600 && geometry.size.width > geometry.size.height)
+                    ZStack(alignment: wide ? .trailing : .bottom) {
+                        HStack(alignment: .top, spacing: 0) {
+                            if wide {
+                                ScrollView { information.padding(16) }.frame(width: geometry.size.width * 0.47)
+                                Divider()
+                            }
+                            episodeScroll(wide: wide).frame(maxWidth: .infinity)
+                        }
+                        .safeAreaInset(edge: .bottom, spacing: 0) { playButton }
+                        .accessibilityHidden(showReviews)
+                        if showReviews {
+                            Color.black.opacity(0.28).ignoresSafeArea().onTapGesture { showReviews = false }
+                                .accessibilityHidden(true)
+                            SeriesReviewsPanel(reviews: reviews, title: drama.title, close: { showReviews = false })
+                                .frame(width: wide ? min(430, geometry.size.width * 0.55) : geometry.size.width,
+                                       height: wide ? geometry.size.height : geometry.size.height * 0.8)
+                                .background(theme.surface)
+                                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(PlayerPanelSkin.border(model.appearance.accent), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 18))
+                                .accessibilityAddTraits(.isModal)
+                                .accessibilityAction(.escape) { showReviews = false }
+                        }
+                    }
                 }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if embeddedRoot {
                 Text("剧集详情")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(theme.ink)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 18)
-                    .padding(.bottom, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
             }
         }
         .background {
             if embeddedPanelTheme != nil {
-                PlayerPanelSkin.gradient.ignoresSafeArea()
+                Color.clear
             } else {
                 theme.background.ignoresSafeArea()
             }
@@ -190,13 +218,31 @@ struct DetailView: View {
 
     @ViewBuilder private var playButton: some View {
         if let detail, !detail.episodes.isEmpty {
-            Button { play(detail, index: selected) } label: {
-                Label("播放第 \(detail.episodes[min(selected, detail.episodes.count - 1)].index) 集", systemImage: "play.fill")
-                    .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
+            if compact {
+                // 浮窗内：高度随文字自适应的小圆弧方角按钮。
+                Button { play(detail, index: selected) } label: {
+                    Label("播放第 \(detail.episodes[min(selected, detail.episodes.count - 1)].index) 集", systemImage: "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .foregroundStyle(theme.onAccent)
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(theme.surface)
+                .accessibilityIdentifier("detail.play")
+            } else {
+                Button { play(detail, index: selected) } label: {
+                    Label("播放第 \(detail.episodes[min(selected, detail.episodes.count - 1)].index) 集", systemImage: "play.fill")
+                        .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
+                }
+                .buttonStyle(PrimaryCapsuleButtonStyle(tint: theme.accent, foreground: theme.onAccent))
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(embeddedPanelTheme != nil ? theme.surface : theme.background)
+                .accessibilityIdentifier("detail.play")
             }
-            .buttonStyle(.borderedProminent).tint(theme.accent)
-            .padding(.horizontal, 20).padding(.vertical, 12).background(theme.background)
-            .accessibilityIdentifier("detail.play")
         }
     }
 
@@ -224,7 +270,7 @@ struct DetailView: View {
         let posterWidth: CGFloat = 114
         let posterHeight: CGFloat = posterWidth / 0.7
 
-        return VStack(alignment: .leading, spacing: compact ? 12 : 18) {
+        return VStack(alignment: .leading, spacing: compact ? 10 : 18) {
             HStack(alignment: .top, spacing: 14) {
                 Button { showPosterPreview = true } label: {
                     PosterView(drama: current)
@@ -299,14 +345,16 @@ struct DetailView: View {
                             }
                         }
                         LinearGradient(
-                            colors: [theme.background.opacity(0.15), theme.background.opacity(0.75), theme.background],
+                            colors: embeddedPanelTheme != nil
+                                ? [theme.surface.opacity(0.35), theme.surface.opacity(0.85), theme.surface]
+                                : [theme.background.opacity(0.15), theme.background.opacity(0.75), theme.background],
                             startPoint: .top, endPoint: .bottom
                         )
                     }
                 }
                 .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 12 : 22, style: .continuous))
             VStack(spacing: compact ? 6 : 8) {
                 favoriteButton
                 if let detail {
@@ -326,7 +374,7 @@ struct DetailView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: compact ? 8 : 12, style: .continuous))
             }
             if let tags = detail?.tags, !tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -347,7 +395,7 @@ struct DetailView: View {
             let summary = current.summary
             if !summary.isEmpty {
                 VStack(alignment: .leading, spacing: compact ? 8 : 12) { SectionHeading(title: "故事简介"); Text(summary).font(.subheadline).foregroundStyle(theme.muted).lineSpacing(compact ? 3 : 5).lineLimit(showFullSummary ? nil : 4); if summary.count > 90 { Button(showFullSummary ? "收起" : "展开全部") { showFullSummary.toggle() }.font(.caption.weight(.semibold)).foregroundStyle(theme.accent) } }
-                    .padding(compact ? 12 : 18).background(theme.surface, in: RoundedRectangle(cornerRadius: compact ? 14 : 18))
+                    .padding(compact ? 12 : 18).background(theme.surface, in: RoundedRectangle(cornerRadius: compact ? 10 : 18))
             }
             if let cast = detail?.cast, !cast.isEmpty { castSection(cast) }
             if loading { ProgressView("正在获取完整选集…").frame(maxWidth: .infinity).padding(30) }
@@ -369,16 +417,18 @@ struct DetailView: View {
                         Button { reverseEpisodes.toggle() } label: {
                             Label(reverseEpisodes ? "倒序" : "正序", systemImage: "arrow.up.arrow.down")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(theme.accent)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(theme.surface, in: Capsule())
+                                .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                                    .stroke(theme.accent, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("detail.episodes.sort")
                     }
                 }
-                SeasonSelector(model: model, detail: detail, works: related, colors: theme) {
+                SeasonSelector(model: model, detail: detail, works: related, colors: theme, idleStroked: compact) {
                     model.play($0)
                 }
                 .id(detail.drama.id)
@@ -390,14 +440,20 @@ struct DetailView: View {
                     Text(caption).font(.caption).foregroundStyle(theme.accent)
                 }
                 if detail.episodes.isEmpty { EmptyStateView(symbol: "film", title: "暂无可播放剧集", message: "可以稍后重试获取选集。") }
-                let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum: 47), spacing: compact ? 8 : 10)], spacing: compact ? 8 : 10) {
+                let grid = LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 10), spacing: 6) {
                     ForEach(displayed, id: \.element.id) { index, episode in
                         Button { selected = index; play(detail, index: index) } label: {
-                            Text("\(episode.index)").font(.subheadline.weight(selected == index ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: compact ? 42 : 46)
-                                .foregroundStyle(selected == index ? .white : theme.ink)
-                                .background(selected == index ? theme.accent : theme.surface, in: RoundedRectangle(cornerRadius: 11))
+                            Text("\(episode.index)")
+                                .font(.footnote.weight(selected == index ? .semibold : .regular))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 28)
+                                .foregroundStyle(selected == index ? theme.onAccent : theme.accent)
+                                .background(selected == index ? theme.accent : (compact ? Color.clear : theme.soft),
+                                            in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+                                    .stroke(compact && selected != index ? theme.accent : Color.clear, lineWidth: 1))
                         }.buttonStyle(.plain)
-                            .episodeMarker(episode, newAfter: baseline, color: selected == index ? .white : theme.accent)
+                            .episodeMarker(episode, newAfter: baseline, color: theme.accent)
                             .id(episode.id)
                     }
                 }
@@ -423,23 +479,26 @@ struct DetailView: View {
             HStack(spacing: 8) {
                 if busy {
                     ProgressView()
-                        .tint(favorite ? theme.accent : theme.ink)
+                        .tint(favorite ? theme.onAccent : theme.accent)
                 } else {
                     Image(systemName: favorite ? "star.fill" : "star")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(favorite ? theme.accent : theme.ink)
+                        .foregroundStyle(favorite ? Color.yellow : theme.accent)
                 }
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(favorite ? theme.accent : theme.ink)
+                    .foregroundStyle(favorite ? theme.onAccent : theme.accent)
             }
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(favorite ? theme.soft : theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, compact ? 11 : 0)
+            .frame(minHeight: compact ? 0 : 48)
+            .background(favorite ? theme.accent : Color.clear,
+                        in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(favorite ? theme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+                RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                    .stroke(favorite ? Color.clear : theme.accent, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(busy)
@@ -567,10 +626,12 @@ struct DetailView: View {
             }
             Text(text).font(.system(size: 11, weight: .bold)).lineLimit(1)
         }
-        .foregroundStyle(reserved ? .white.opacity(0.9) : .white)
+        .foregroundStyle(reserved ? .white.opacity(0.9) : theme.onAccent)
         .frame(maxWidth: .infinity).frame(height: 28)
-        .background(reserved ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(theme.accent), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(reserved ? 0.24 : 0), lineWidth: 0.75))
+        .background(reserved ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(theme.accent),
+                    in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+            .stroke(reserved ? .white.opacity(0.24) : Color.clear, lineWidth: 0.75))
         .environment(\.colorScheme, .dark)
     }
 
@@ -590,7 +651,7 @@ struct DetailView: View {
                 }.padding(.top, 2).transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(compact ? 12 : 18).background(theme.surface, in: RoundedRectangle(cornerRadius: compact ? 14 : 18))
+        .padding(compact ? 12 : 18).background(theme.surface, in: RoundedRectangle(cornerRadius: compact ? 10 : 18))
         .animation(.easeOut(duration: 0.18), value: castIntroID)
     }
 
@@ -709,6 +770,7 @@ private struct StudioWorks: View {
 
 /// 演员头像;缺失或加载失败时显示名字首字,占位与海报使用同一组暖色。
 private struct CastAvatar: View {
+    @EnvironmentObject private var model: AppModel
     let member: CastMember
     var highlighted = false
     var body: some View {
@@ -717,14 +779,14 @@ private struct CastAvatar: View {
                 image.resizable().scaledToFill()
             } else {
                 ZStack {
-                    LinearGradient(colors: [Color(hex: 0xDDC3AF), Color(hex: 0x8E7062)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [model.appearance.accent.shaded(0.80), model.appearance.accent.shaded(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)
                     Text(String(member.nickname.prefix(1))).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white.opacity(0.95))
                 }
             }
         }
         .frame(width: 52, height: 52)
         .clipShape(Circle())
-        .overlay(Circle().strokeBorder(Color(hex: 0x8E7062).opacity(highlighted ? 0.55 : 0.25), lineWidth: highlighted ? 1.5 : 1))
+        .overlay(Circle().strokeBorder(model.appearance.accent.blended(with: model.appearance.panelBackground, ratio: highlighted ? 0.75 : 0.35), lineWidth: highlighted ? 1.5 : 1))
         .animation(.easeOut(duration: 0.18), value: highlighted)
     }
 }
@@ -762,7 +824,6 @@ private struct PosterOriginalPreview: View {
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
-                    .background(.ultraThinMaterial, in: Circle())
             }
             .buttonStyle(.plain)
             .padding(18)

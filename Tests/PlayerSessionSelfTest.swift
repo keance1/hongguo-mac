@@ -15,7 +15,7 @@ struct PlaybackRequest {
 }
 @MainActor final class AppModel {
     let recommendationPreloads = RecommendationPreloads()
-    var preloadNext = true, autoNext = true, backgroundPlayback = false
+    var preloadNext = true, autoNext = true
     var speed: Float = 1.5
     var playbackQuality = "auto"
     let library: LibraryStore
@@ -167,10 +167,8 @@ enum PublicEpisodeSource { struct Failure: Error {} }
         precondition(PlayerAspectMode.load(from: defaults) == .fit)
         for mode in PlayerAspectMode.allCases {
             mode.store(in: defaults)
-            precondition(mode.effective(commentsVisible: true, pictureInPicture: false) == .fit)
-            precondition(mode.effective(commentsVisible: false, pictureInPicture: true) == .fit)
             let restored = PlayerAspectMode.load(from: defaults)
-            precondition(restored == mode && restored.effective(commentsVisible: false, pictureInPicture: false) == mode)
+            precondition(restored == mode)
         }
     }
 
@@ -264,9 +262,6 @@ enum PublicEpisodeSource { struct Failure: Error {} }
         try await until("initial playback") { pip.rendered && pip.isPlaying }
         precondition(inline.items().count == 1)
         precondition(inline.audiovisualBackgroundPlaybackPolicy == .automatic)
-        app.backgroundPlayback = true
-        pip.preferencesChanged()
-        precondition(inline.audiovisualBackgroundPlaybackPolicy == .continuesIfPossible)
         pip.setPictureInPicture(true)
         pip.surfaceDisplayChanged(false)
         try await until("PiP next stream") { inline.items().count == 2 }
@@ -282,7 +277,6 @@ enum PublicEpisodeSource { struct Failure: Error {} }
         pip.setPictureInPicture(false)
         pip.stop()
         precondition(inline.audiovisualBackgroundPlaybackPolicy == .automatic)
-        app.backgroundPlayback = false
         try await until("stream releases") { ProgressivePlayback.openStreams == 0 }
         print("PASS PiP queue with inline surface detached, no full-file preload, autoplay disabled")
 
@@ -573,7 +567,6 @@ enum PublicEpisodeSource { struct Failure: Error {} }
         app.playbackQuality = PlaybackQuality.normalize(UserDefaults.standard.string(forKey: "playbackQuality"))
         app.autoNext = false
         app.preloadNext = false
-        app.backgroundPlayback = true
         preview.play(detail.drama)
         try await until("timed preview") { preview.player?.timeControlStatus == .playing }
         let player = preview.player!
@@ -1210,5 +1203,11 @@ enum PublicEpisodeSource { struct Failure: Error {} }
         precondition(timer.blocksAutoAdvance && timer.badgeText == "播完本集")
         precondition(timer.consumeEpisodeEnded() == true && !timer.isActive && !timer.blocksAutoAdvance)
         timer.stop()
+    }
+}
+
+private extension PlayerGestureSettings {
+    var hasAnyEnabled: Bool {
+        leftVertical != .none || middleVertical != .none || rightVertical != .none || horizontal != .none
     }
 }

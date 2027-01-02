@@ -211,9 +211,6 @@ struct AccountRulesSelfTest {
         try check(records.map(\.id) == ["702","701"] && records[1].episodeID == "801" && records[1].episodeIndex == 3 && records[1].position == 5, "read-history-newest-per-work")
         try check(records[0].updatedAt.timeIntervalSince1970 == 1700000001 && records[0].drama.title == "剧集", "read-history-seconds-and-fallback-title")
         try check((try? AccountRules.readHistory([:])) == nil, "read-history-format-rejected")
-        let accountStats = AccountRules.stats(["data":["follow_user_num":1,"fans_num":2,"recv_digg_num":3]])
-        try check(accountStats.follows == 1 && accountStats.fans == 2 && accountStats.likes == 3, "stats-parsed")
-        try check(AccountRules.stats(["data":[:]]).follows == nil, "stats-missing")
         print("PASS account rules, favorite writes, reservation card and list writes, pagination")
     }
 }

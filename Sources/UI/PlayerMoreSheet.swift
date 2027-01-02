@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
-import AVKit
 
 /// Softly rounded, background-free play triangle matching the official short-drama paused style.
 struct RoundedPlayTriangleShape: Shape {
@@ -44,6 +43,7 @@ struct ThinPortraitSeekBar: View {
     let onScrubEnded: (Double) -> Void
 
     @State private var dragging = false
+    @EnvironmentObject private var model: AppModel
 
     private var fraction: Double {
         guard duration > 0 else { return 0 }
@@ -60,7 +60,8 @@ struct ThinPortraitSeekBar: View {
                     .fill(Color.white.opacity(0.24))
                     .frame(height: trackHeight)
                 Capsule()
-                    .fill(PlayerPanelSkin.accent.opacity(enabled ? 1 : 0.35))
+                    .fill(model.appearance.accent)
+                    .opacity(enabled ? 1 : 0.35)
                     .frame(width: max(0, fillWidth), height: trackHeight)
                 if dragging {
                     Circle()
@@ -103,11 +104,13 @@ struct ThinPortraitSeekBar: View {
     }
 }
 
-enum PlayerMoreSubview: Equatable {
-    case main
+enum PlayerMoreSection: Equatable {
     case timer
     case timerCustom
+    case quality
+    case download
     case danmaku
+    case cast
 }
 
 struct PlayerMoreSheet: View {
@@ -118,7 +121,7 @@ struct PlayerMoreSheet: View {
     let pipActive: Bool
     var portraitImmersive: Bool = false
     var isPortrait: Bool = true
-    @Binding var subview: PlayerMoreSubview
+    @Binding var section: PlayerMoreSection?
     let onTogglePiP: () -> Void
     let onCleanScreen: () -> Void
     let onDismiss: () -> Void
@@ -128,14 +131,11 @@ struct PlayerMoreSheet: View {
     @State private var customDurMinutes = 45
     @State private var customClockHour = 23
     @State private var customClockMinute = 30
+    private let tileSpacing: CGFloat = 12
 
     private enum CustomTimerTab { case duration, clock }
 
-    private let accent = Color(hex: 0xF08058)
-    private let accentDeep = Color(hex: 0xD4522F)
-    private let sheetBG = Color(hex: 0x18181C)
-    private let qualityOrder = ["", "1080p", "720p", "480p"]
-
+    private var accent: Color { model.appearance.accent }
     private var isCatalyst: Bool {
         #if targetEnvironment(macCatalyst)
         true
@@ -144,282 +144,132 @@ struct PlayerMoreSheet: View {
         #endif
     }
 
-    private func qualityHint(_ quality: String) -> String {
-        switch PlaybackQuality.normalize(quality) {
-        case "1080p": return "超清画质 · 细节更锐利"
-        case "720p": return "高清均衡 · 兼顾流量"
-        case "480p": return "标清省流 · 弱网更稳"
-        default: return "智能匹配当前网络"
-        }
-    }
-
-    private var currentQualityHint: String {
-        if session.offlineOnly { return session.qualityLabel }
-        if session.downloadedDefinition != nil { return "\(session.qualityLabel) · 选择画质切回在线" }
-        return qualityHint(model.playbackQuality)
-    }
-
-    private func qualityShortLabel(_ quality: String) -> String {
-        let normalized = PlaybackQuality.normalize(quality)
-        return normalized.isEmpty ? "自动" : normalized.uppercased()
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            switch subview {
-            case .main:
-                mainContent
-            case .timer:
-                timerContent
-            case .timerCustom:
-                timerCustomContent
-            case .danmaku:
-                danmakuContent
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("更多设置")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
+                Spacer()
+                HStack(spacing: 4) {
+                    Button { toggleSection(.cast) } label: {
+                        Image(systemName: "airplayvideo")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("投屏")
+                    .accessibilityIdentifier("player.dlna")
+
+                    Button {
+                        onDismiss()
+                        onTogglePiP()
+                    } label: {
+                        Image(systemName: pipActive ? "pip.exit" : "pip.enter")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(pipPossible ? accent : PlayerPanelSkin.muted(dark: model.isDark))
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!pipPossible)
+                    .accessibilityLabel(pipActive ? "退出小窗" : "小窗播放")
+                    .accessibilityIdentifier("player.more.pip")
+                }
+            }
+            .padding(.bottom, 20)
+
+            mainButtons
+
+            if section != nil {
+                sectionContent
+                    .padding(10)
+                    .background(Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(PlayerPanelSkin.hairline(accent, dark: model.isDark), lineWidth: 1))
+                    .padding(.top, 12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 22)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 14)
         .background(Color.clear)
-        .preferredColorScheme(.dark)
         .accessibilityIdentifier("player.moreSheet")
+    }
+
+    @ViewBuilder
+    private var sectionContent: some View {
+        switch section {
+        case .timer: timerContent
+        case .timerCustom: timerCustomContent
+        case .quality: qualityContent
+        case .download: downloadContent
+        case .danmaku: danmakuContent
+        case .cast: castContent
+        case nil: EmptyView()
+        }
     }
 
     // MARK: - Main View
 
-    private var mainContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text("更多设置")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text(headerSummary)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.68))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .lineLimit(1)
-                Spacer()
-            }
-
-            // 3x2 Control-Center Pill Grid
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                actionTile(
+    private var mainButtons: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 功能块：一行 2 个按钮铺满宽度，行列间距均为 12；浮窗宽度与剧集详情一致。
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: tileSpacing),
+                                GridItem(.flexible(), spacing: tileSpacing)],
+                      spacing: tileSpacing) {
+                SideTileButton(
                     icon: "moon.zzz",
                     title: sleepTimer.badgeText ?? "定时关闭",
-                    active: sleepTimer.isActive,
+                    active: sleepTimer.isActive || section == .timer || section == .timerCustom,
                     id: "player.more.sleepTimer"
                 ) {
-                    withAnimation(.easeInOut(duration: 0.18)) { subview = .timer }
+                    toggleSection(.timer)
                 }
 
-                actionTile(
-                    icon: "headphones",
-                    title: model.backgroundPlayback ? "后台已开" : "后台播放",
-                    active: model.backgroundPlayback,
-                    id: "player.more.backgroundPlayback"
+                SideTileButton(
+                    icon: "slider.horizontal.3",
+                    title: "清晰度",
+                    active: section == .quality,
+                    id: "player.more.quality"
                 ) {
-                    model.backgroundPlayback.toggle()
-                    session.preferencesChanged()
-                    session.showNotice(model.backgroundPlayback ? "已开启后台播放（息屏/切后台继续听剧）" : "已关闭后台播放")
+                    toggleSection(.quality)
                 }
 
-                actionTile(
-                    icon: pipActive ? "pip.exit" : "pip.enter",
-                    title: pipActive ? "退出小窗" : "小窗播放",
-                    active: pipActive,
-                    enabled: pipPossible,
-                    id: "player.more.pip"
-                ) {
-                    onDismiss()
-                    onTogglePiP()
+                SideTileButton(icon: "arrow.down.circle", title: "下载", active: section == .download,
+                               id: "player.download") {
+                    toggleSection(.download)
+                }
+                .disabled(session.offlineOnly)
+
+                SideTileButton(icon: "text.bubble", title: "弹幕设置", active: section == .danmaku,
+                               id: "player.more.danmaku") {
+                    toggleSection(.danmaku)
                 }
 
-                actionTile(
-                    icon: "captions.bubble",
-                    title: "弹幕设置",
-                    active: false,
-                    showDot: model.danmaku.enabled,
-                    id: "player.more.danmakuSettings"
-                ) {
-                    withAnimation(.easeInOut(duration: 0.18)) { subview = .danmaku }
-                }
-
-                // Mac 桌面窗口里竖屏沉浸没有意义（状态栏本来就隐藏），不再显示这个入口。
-                if isPortrait && isCatalyst {
-                    EmptyView()
-                } else {
-                    actionTile(
+                // Mac 桌面窗口里没有清屏/竖屏沉浸入口；iOS 竖屏仍保留沉浸切换。
+                if isPortrait && !isCatalyst {
+                    SideTileButton(
                         icon: "arrow.up.left.and.arrow.down.right",
-                        title: isPortrait ? (portraitImmersive ? "退出沉浸" : "竖屏沉浸") : "清屏播放",
-                        active: isPortrait && portraitImmersive,
+                        title: portraitImmersive ? "退出沉浸" : "竖屏沉浸",
+                        active: portraitImmersive,
                         id: "player.more.cleanScreen"
                     ) {
                         onDismiss()
                         onCleanScreen()
                     }
                 }
-
-                actionTile(
-                    icon: "repeat",
-                    title: model.autoNext ? "自动连播" : "连播已关",
-                    active: model.autoNext,
-                    id: "player.more.autoNext"
-                ) {
-                    model.autoNext.toggle()
-                    session.preferencesChanged()
-                    session.showNotice(model.autoNext ? "已开启自动连播下一集" : "已关闭自动连播")
-                }
             }
-
-            HStack(spacing: 8) {
-                PlayerTransferActions(session: session)
-                AirPlayPicker()
-                    .frame(width: 58, height: 44)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    .accessibilityIdentifier("player.more.airPlay")
-            }
-
-            aspectModeCard
-
-            // Quality Grouped Card
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Text("清晰度")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.9))
-                    Spacer()
-                    Text(currentQualityHint)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-                if !session.offlineOnly {
-                    HStack(spacing: 4) {
-                        ForEach(qualityOrder, id: \.self) { quality in
-                            let selected = session.downloadedDefinition == nil && PlaybackQuality.normalize(model.playbackQuality) == quality
-                            Button {
-                                session.setQuality(quality)
-                            } label: {
-                                Text(qualityShortLabel(quality))
-                                    .font(.caption.weight(selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? .white : .white.opacity(0.72))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 32)
-                                    .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .accessibilityIdentifier("player.more.quality.\(quality.isEmpty ? "auto" : quality)")
-                        }
-                    }
-                    .padding(4)
-                    .background(Color.black.opacity(0.34), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.06), lineWidth: 1))
-                }
-            }
-            .padding(12)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
-
-            VStack(alignment: .leading, spacing: 8) {
-                PlaybackSpeedControls(speed: model.speed, accent: accent, identifier: "player.more.speed",
-                                      preview: session.previewSpeed, cancelPreview: session.cancelSpeedPreview,
-                                      commit: session.setSpeed)
-                Text("长按画面临时 \(PlaybackSpeed.label(session.holdSpeed))")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-            .padding(12)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
         }
     }
 
-    private var aspectModeCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                Text("画面比例")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                Spacer(minLength: 0)
-                Text(model.playerAspectMode.hint)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .multilineTextAlignment(.trailing)
-            }
-            HStack(spacing: 4) {
-                ForEach(PlayerAspectMode.allCases, id: \.self) { mode in
-                    let selected = model.playerAspectMode == mode
-                    Button {
-                        if !selected { model.playerAspectMode = mode }
-                    } label: {
-                        Text(mode.label)
-                            .font(.caption.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? .white : .white.opacity(0.72))
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                            .background(segmentedFill(selected: selected), in: RoundedRectangle(cornerRadius: 9))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("player.more.aspect.\(mode.rawValue)")
-                }
-            }
-            .padding(4)
-            .background(Color.black.opacity(0.34), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.06), lineWidth: 1))
+    private func toggleSection(_ target: PlayerMoreSection) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            section = section == target ? nil : target
         }
-        .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
-    }
-
-    private var headerSummary: String {
-        let base = "\(session.qualityLabel) · \(PlaybackSpeed.label(model.speed))"
-        if sleepTimer.isActive { return "\(base) · 定时" }
-        return base
-    }
-
-    private func segmentedFill(selected: Bool) -> AnyShapeStyle {
-        if selected {
-            return AnyShapeStyle(LinearGradient(colors: [accent, accentDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        return AnyShapeStyle(Color.clear)
-    }
-
-    private func actionTile(icon: String, title: String, active: Bool, enabled: Bool = true, showDot: Bool = false, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ZStack(alignment: .topTrailing) {
-                HStack(spacing: 5) {
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                    Text(title)
-                        .font(.caption2.weight(.medium).monospacedDigit())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                .foregroundStyle(active ? accent : Color.white.opacity(enabled ? 0.88 : 0.35))
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .padding(.horizontal, 6)
-                .background(active ? accent.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(active ? accent.opacity(0.42) : Color.white.opacity(0.08), lineWidth: 1))
-
-                if showDot {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 6, height: 6)
-                        .padding(6)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityIdentifier(id)
     }
 
     // MARK: - Sleep Timer Subview
@@ -427,133 +277,76 @@ struct PlayerMoreSheet: View {
     private var timerContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { subview = .main }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").font(.caption.weight(.bold))
-                        Text("返回").font(.subheadline)
-                    }
-                    .foregroundStyle(.white.opacity(0.8))
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("定时关闭")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
                 Spacer()
                 Text(sleepTimer.detailedStatusText)
                     .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(sleepTimer.isActive ? accent : .white.opacity(0.48))
+                    .foregroundStyle(sleepTimer.isActive ? accent : PlayerPanelSkin.muted(dark: model.isDark))
                     .lineLimit(1)
             }
 
-            VStack(spacing: 0) {
-                timerRow(title: "不开启", subtitle: "持续播放，不自动暂停", selected: sleepTimer.mode == .off) {
+            // 文字按钮：一行 2 个，尺寸随文字自适应；选中 = 主题色实底。
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                timerChip("不开启", selected: sleepTimer.mode == .off) {
                     sleepTimer.setOff()
                 }
-                Divider().overlay(Color.white.opacity(0.08))
-                timerRow(title: "播完本集关闭", subtitle: "当前集播放结束后自动暂停", selected: sleepTimer.mode == .endOfEpisode) {
+                timerChip("播完本集", selected: sleepTimer.mode == .endOfEpisode) {
                     sleepTimer.setEndOfEpisode()
                 }
                 ForEach(SleepTimerRules.presetMinutes, id: \.self) { mins in
-                    Divider().overlay(Color.white.opacity(0.08))
-                    let desc = mins == 15 ? "适合午休或睡前小听一会" : (mins == 30 ? "睡前推荐时长" : "完整连播约 20～30 集")
-                    timerRow(title: "\(mins) 分钟", subtitle: desc, selected: sleepTimer.activePresetMinutes == mins) {
+                    timerChip("\(mins) 分钟", selected: sleepTimer.activePresetMinutes == mins) {
                         sleepTimer.setPresetMinutes(mins)
                     }
                 }
-                Divider().overlay(Color.white.opacity(0.08))
-                let customActive = sleepTimer.customLabel != nil
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { subview = .timerCustom }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("自定义关闭时间")
-                                .font(.subheadline.weight(customActive ? .semibold : .medium))
-                                .foregroundStyle(customActive ? accent : .white.opacity(0.92))
-                            Text(customActive ? "已设定：\(sleepTimer.customLabel ?? "")（剩余 \(SleepTimerRules.formatCountdown(sleepTimer.remainingSeconds))）" : "自由选择倒计时长或指定时刻")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(customActive ? accent.opacity(0.85) : .white.opacity(0.48))
-                        }
-                        Spacer()
-                        HStack(spacing: 4) {
-                            Text(customActive ? (sleepTimer.customLabel ?? "") : "去设置")
-                                .font(.caption.monospacedDigit())
-                            Image(systemName: "chevron.right").font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(customActive ? accent : .white.opacity(0.48))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
+                timerChip("自定义…", selected: sleepTimer.customLabel != nil) {
+                    withAnimation(.easeInOut(duration: 0.18)) { section = .timerCustom }
                 }
-                .buttonStyle(.plain)
                 .accessibilityIdentifier("player.sleepTimer.custom")
             }
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+            .padding(10)
 
             // Finish current episode after countdown toggle card
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("计时结束播完当前集再关闭")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                    Text(sleepTimer.mode == .endOfEpisode
-                         ? "当前已选「播完本集关闭」，无需叠加"
-                         : (sleepTimer.finishCurrentEpisodeAfterCountdown ? "倒计时归零后，等该集播完再自动暂停" : "倒计时归零后立即暂停播放"))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.5))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("计时结束播完当前集再关闭")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
+                        Text(sleepTimer.mode == .endOfEpisode
+                             ? "当前已选「播完本集关闭」，无需叠加"
+                             : (sleepTimer.finishCurrentEpisodeAfterCountdown ? "倒计时归零后，等该集播完再自动暂停" : "倒计时归零后立即暂停播放"))
+                            .font(.caption2)
+                            .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
+                    }
+                    Spacer()
+                    Toggle("", isOn: $sleepTimer.finishCurrentEpisodeAfterCountdown)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .tint(accent)
+                        .fixedSize()
+                        .switchTrailingAligned()
+                        .accessibilityIdentifier("player.sleepTimer.finishEpisode")
                 }
-                Spacer()
-                Toggle("", isOn: $sleepTimer.finishCurrentEpisodeAfterCountdown)
-                    .labelsHidden()
-                    .tint(accent)
-                    .fixedSize()
-                    .accessibilityIdentifier("player.sleepTimer.finishEpisode")
+                .padding(.horizontal, 14)
+                .padding(.vertical, 3)
+                .opacity(sleepTimer.mode == .endOfEpisode ? 0.45 : 1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .opacity(sleepTimer.mode == .endOfEpisode ? 0.45 : 1)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
-
-            Text("到时或播完本集后自动暂停并保存当前进度；若开启了「后台播放」会同步停止音频。")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.45))
-                .padding(.horizontal, 4)
         }
     }
 
-    private func timerRow(title: String, subtitle: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? accent : .white.opacity(0.92))
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.48))
-                }
-                Spacer()
-                ZStack {
-                    Circle()
-                        .stroke(selected ? accent : Color.white.opacity(0.28), lineWidth: 1.5)
-                        .frame(width: 18, height: 18)
-                    if selected {
-                        Circle().fill(accent).frame(width: 18, height: 18)
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
+    /// 组内文字按钮：未选中 = 淡底 + 主题色字，选中 = 主题色实底 + 对比字，大圆弧方形。
+    private func timerChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+        return Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(selected ? .semibold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(selected ? model.appearance.onAccent : accent)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(selected ? accent : Color.clear, in: shape)
+                .overlay(shape.stroke(selected ? Color.clear : accent, lineWidth: 1))
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
     }
@@ -569,45 +362,48 @@ struct PlayerMoreSheet: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { subview = .timer }
+                    withAnimation(.easeInOut(duration: 0.18)) { section = .timer }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left").font(.caption.weight(.bold))
                         Text("返回").font(.subheadline)
                     }
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.8))
                 }
                 .buttonStyle(.plain)
                 Spacer()
                 Text("自定义关闭时间")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
                 Spacer()
                 Color.clear.frame(width: 44, height: 1)
             }
 
             HStack(spacing: 4) {
+                let tabShape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
                 Button { customTab = .duration } label: {
                     Text("按倒计时长")
                         .font(.caption.weight(customTab == .duration ? .semibold : .regular))
-                        .foregroundStyle(customTab == .duration ? .white : .white.opacity(0.72))
-                        .frame(maxWidth: .infinity).frame(height: 32)
-                        .background(segmentedFill(selected: customTab == .duration), in: RoundedRectangle(cornerRadius: 9))
+                        .foregroundStyle(customTab == .duration ? model.appearance.onAccent : accent)
+                        .frame(maxWidth: .infinity).padding(.vertical, 7)
+                        .background(customTab == .duration ? accent : Color.clear, in: tabShape)
+                        .overlay(tabShape.stroke(customTab == .duration ? Color.clear : accent, lineWidth: 1))
+                        .contentShape(tabShape)
                 }
                 .buttonStyle(.plain)
 
                 Button { customTab = .clock } label: {
                     Text("按指定时刻")
                         .font(.caption.weight(customTab == .clock ? .semibold : .regular))
-                        .foregroundStyle(customTab == .clock ? .white : .white.opacity(0.72))
-                        .frame(maxWidth: .infinity).frame(height: 32)
-                        .background(segmentedFill(selected: customTab == .clock), in: RoundedRectangle(cornerRadius: 9))
+                        .foregroundStyle(customTab == .clock ? model.appearance.onAccent : accent)
+                        .frame(maxWidth: .infinity).padding(.vertical, 7)
+                        .background(customTab == .clock ? accent : Color.clear, in: tabShape)
+                        .overlay(tabShape.stroke(customTab == .clock ? Color.clear : accent, lineWidth: 1))
+                        .contentShape(tabShape)
                 }
                 .buttonStyle(.plain)
             }
             .padding(4)
-            .background(Color.black.opacity(0.34), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.06), lineWidth: 1))
 
             if customTab == .duration {
                 VStack(spacing: 12) {
@@ -629,22 +425,24 @@ struct PlayerMoreSheet: View {
                     }
                     HStack(spacing: 8) {
                         ForEach([(0, 20, "20分"), (0, 45, "45分"), (1, 30, "1.5小时"), (2, 0, "2小时")], id: \.2) { h, m, title in
+                            let selected = customDurHours == h && customDurMinutes == m
+                            let chipShape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
                             Button {
                                 customDurHours = h; customDurMinutes = m
                             } label: {
                                 Text(title)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.white.opacity(0.85))
-                                    .frame(maxWidth: .infinity).frame(height: 30)
-                                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                                    .font(.caption2.weight(selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? model.appearance.onAccent : accent)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(selected ? accent : Color.clear, in: chipShape)
+                                    .overlay(chipShape.stroke(selected ? Color.clear : accent, lineWidth: 1))
+                                    .contentShape(chipShape)
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                .padding(14)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                .padding(10)
             } else {
                 VStack(spacing: 10) {
                     HStack(spacing: 12) {
@@ -653,7 +451,7 @@ struct PlayerMoreSheet: View {
                         } onPlus: {
                             customClockHour = (customClockHour + 1) % 24
                         }
-                        Text(":").font(.title2.bold()).foregroundStyle(.white.opacity(0.5))
+                        Text(":").font(.title2.bold()).foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
                         stepperBox(label: "分", value: String(format: "%02d", customClockMinute)) {
                             let total = (customClockHour * 60 + customClockMinute - 5 + 1440) % 1440
                             customClockHour = total / 60; customClockMinute = total % 60
@@ -664,11 +462,9 @@ struct PlayerMoreSheet: View {
                     }
                     Text("将在 \(clockInfo.label) 暂停（约 \(clockRemStr)后）")
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.58))
+                        .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
                 }
-                .padding(14)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                .padding(10)
             }
 
             let durText = durClamped.hours > 0
@@ -681,89 +477,141 @@ struct PlayerMoreSheet: View {
                 } else {
                     sleepTimer.setCustomClock(hour: customClockHour, minute: customClockMinute)
                 }
-                withAnimation(.easeInOut(duration: 0.18)) { subview = .timer }
+                withAnimation(.easeInOut(duration: 0.18)) { section = .timer }
             } label: {
                 Text(customTab == .duration ? "确认开启（\(durText)后关闭）" : "确认开启（\(clockInfo.label) 关闭）")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(model.appearance.onAccent)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(segmentedFill(selected: true), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.vertical, 8)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("player.sleepTimer.customConfirm")
         }
     }
 
+    // MARK: - Quality Subview
+
+    private var qualityContent: some View {
+        let current = PlaybackQuality.normalize(model.playbackQuality)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Spacer()
+                Text(session.qualityLabel)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
+                    .lineLimit(1)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                ForEach(PlaybackQuality.options, id: \.self) { option in
+                    timerChip(PlaybackQuality.label(option), selected: current == option) {
+                        session.setQuality(option)
+                    }
+                    .disabled(session.offlineOnly)
+                    .opacity(session.offlineOnly ? 0.45 : 1)
+                }
+            }
+            .padding(10)
+
+            if session.offlineOnly {
+                Text("离线播放使用已下载的清晰度。")
+                    .font(.caption2)
+                    .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
+                    .padding(.horizontal, 4)
+            } else if session.downloadedDefinition != nil {
+                Text("切换清晰度将改为在线播放。")
+                    .font(.caption2)
+                    .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    // MARK: - Inline Download & Danmaku
+
+    private var downloadContent: some View {
+        EpisodeDownloadPicker(detail: session.detail, initial: session.index, inline: true) {
+            section = nil
+        }
+    }
+
+    private var danmakuContent: some View {
+        DanmakuSettingsPanel(model: model, scrolls: false)
+    }
+
+    private var castContent: some View {
+        TVPlaybackView(session: session) { section = nil }
+    }
+
     private func stepperBox(label: String, value: String, onMinus: @escaping () -> Void, onPlus: @escaping () -> Void) -> some View {
         VStack(spacing: 6) {
-            Text(label).font(.caption2).foregroundStyle(.white.opacity(0.5))
+            Text(label).font(.caption2).foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
             HStack(spacing: 12) {
+                let boxShape = RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
                 Button(action: onMinus) {
                     Image(systemName: "minus")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(accent)
                         .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.12), in: Circle())
+                        .background(Color.clear, in: boxShape)
+                        .overlay(boxShape.stroke(accent, lineWidth: 1))
+                        .contentShape(boxShape)
                 }
                 .buttonStyle(.plain)
                 Text(value)
                     .font(.title3.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
                     .frame(minWidth: 30)
                 Button(action: onPlus) {
                     Image(systemName: "plus")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(accent)
                         .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.12), in: Circle())
+                        .background(Color.clear, in: boxShape)
+                        .overlay(boxShape.stroke(accent, lineWidth: 1))
+                        .contentShape(boxShape)
                 }
                 .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.06), lineWidth: 1))
-    }
-
-    // MARK: - Danmaku Subview
-
-    private var danmakuContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { subview = .main }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").font(.caption.weight(.bold))
-                        Text("返回").font(.subheadline)
-                    }
-                    .foregroundStyle(.white.opacity(0.8))
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("弹幕设置")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                Spacer()
-            }
-            .padding(.bottom, 2)
-
-            DanmakuSettingsPanel(model: model, scrolls: false)
-        }
+        .padding(.vertical, 8)
     }
 }
 
-/// AVKit handles both discovery and the active external route.
-private struct AirPlayPicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let picker = AVRoutePickerView()
-        picker.prioritizesVideoDevices = true
-        picker.tintColor = .white
-        picker.activeTintColor = .systemOrange
-        picker.accessibilityLabel = "AirPlay 投屏"
-        return picker
+/// 更多设置功能块按钮：三列等宽，内容居中。
+private struct SideTileButton: View {
+    let icon: String
+    let title: String
+    let active: Bool
+    var enabled = true
+    let id: String
+    let action: () -> Void
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                Text(title)
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(!enabled ? PlayerPanelSkin.muted(dark: model.isDark)
+                            : (active ? model.appearance.onAccent : model.appearance.accent))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(active ? model.appearance.accent : Color.clear, in: shape)
+            .overlay(shape.stroke(active ? Color.clear : model.appearance.accent, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier(id)
     }
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }

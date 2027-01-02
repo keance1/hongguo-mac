@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
-
-typealias ThemeSettingsView = AppearanceSettingsView
+import UniformTypeIdentifiers
 
 /// Bridges `CacheStorage` to iOS playback, image (`URLCache`) and unsigned-IPA update caches.
 enum AppCacheStorage {
@@ -62,81 +61,480 @@ enum AppCacheStorage {
     }
 }
 
-/// 软件设置主入口：外观设置 / 播放设置 / 账号设置 / 存储设置。
-struct SettingsView: View {
+/// 设置项卡片：标题在上、内容放进深色圆角卡片、说明在下。用于设置页与独立设置窗口。
+struct SettingsCard<Content: View>: View {
     @EnvironmentObject private var model: AppModel
-    @ObservedObject private var account = AccountService.shared
-    @State private var cacheBytes: Int64?
+    let title: String?
+    let footer: String?
+    private let content: Content
+
+    init(title: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.footer = footer
+        self.content = content()
+    }
 
     var body: some View {
-        Form {
-            Section {
-                NavigationLink {
-                    AppearanceSettingsView()
-                } label: {
-                    SettingsHubRow(
-                        title: "外观设置",
-                        subtitle: "主题样式、外观模式与倍速弹窗",
-                        status: model.theme.name,
-                        symbol: "paintpalette.fill",
-                        tint: model.appearance.accent
-                    )
-                }
-                .accessibilityIdentifier("settings.appearance")
-
-                NavigationLink {
-                    PlaybackSettingsView()
-                } label: {
-                    SettingsHubRow(
-                        title: "播放设置",
-                        subtitle: "连播、画中画、画质、倍速与弹幕",
-                        status: PlaybackSpeed.label(model.speed),
-                        symbol: "play.fill",
-                        tint: .blue
-                    )
-                }
-                .accessibilityIdentifier("settings.playback")
-
-                NavigationLink {
-                    AccountSettingsView()
-                } label: {
-                    SettingsHubRow(
-                        title: "账号设置",
-                        subtitle: "登录状态、观看进度同步与云端管理",
-                        status: account.statusPill,
-                        symbol: "person.crop.circle.fill",
-                        tint: .indigo
-                    )
-                }
-                .accessibilityIdentifier("settings.account")
-
-                NavigationLink {
-                    StorageSettingsView()
-                } label: {
-                    SettingsHubRow(
-                        title: "存储设置",
-                        subtitle: "查看缓存占用与清理缓存",
-                        status: cacheBytes.map(CacheStorage.formatBytes) ?? "计算中…",
-                        symbol: "internaldrive.fill",
-                        tint: .green
-                    )
-                }
-                .accessibilityIdentifier("settings.storage")
+        let theme = model.appearance
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(theme.muted)
+                    .padding(.horizontal, 4)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(theme.separator, lineWidth: 1)
+            )
+            if let footer {
+                Text(footer)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.muted)
+                    .padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .scrollContentBackground(.hidden)
-        .appBackground(model.appearance)
-        .tint(model.appearance.accent)
-        .navigationTitle("软件设置")
+    }
+}
+
+/// 设置单页（iOS）：账号、外观、播放、记录与下载、存储、版本更新与关于全部平铺在同一页。
+struct SettingsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                AccountSettingsView()
+                AppearanceSettingsView()
+                PlaybackSettingsView()
+                DanmakuSettingsView()
+                QualitySettingsView()
+                SpeedSettingsView()
+                ReservationReminderSettingsView()
+                StatisticsSettingsView()
+                DownloadsSettingsView()
+                StorageSettingsView()
+                UpdateSettingsView()
+                AboutSettingsView()
+            }
+            .padding(16)
+        }
+        .background(model.appearance.background.ignoresSafeArea())
+        .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .secondaryPage()
-        .task { await refreshCacheSize() }
-        .onAppear { Task { await refreshCacheSize() } }
+    }
+}
+
+/// 预约提醒卡片：本机预约上线提醒开关。
+struct ReservationReminderSettingsView: View {
+    @ObservedObject private var localReservations = LocalReservations.shared
+
+    var body: some View {
+        SettingsCard(footer: "打开应用时检查排期，确认正片上线后通知一次。下拉可刷新全部排期。本机预约不会上传到账号。") {
+            LabeledSwitchRow(title: "本机预约上线提醒", isOn: Binding(get: { localReservations.remindersEnabled }, set: { enabled in
+                Task { await localReservations.setReminders(enabled) }
+            }))
+            .disabled(localReservations.requestingPermission)
+            .accessibilityIdentifier("reservations.reminders")
+        }
+    }
+}
+
+/// 设置窗口右侧主区域可用尺寸（不含页边距），用于让统计页等自适应窗口大小。
+private struct SettingsPaneSizeKey: EnvironmentKey {
+    static let defaultValue = CGSize(width: 340, height: 620)
+}
+
+extension EnvironmentValues {
+    var settingsPaneSize: CGSize {
+        get { self[SettingsPaneSizeKey.self] }
+        set { self[SettingsPaneSizeKey.self] = newValue }
+    }
+}
+
+/// 统计：观看统计直接显示在设置窗口右侧，并按窗口可用尺寸自适应：宽时左右双栏，窄时上下排列。
+struct StatisticsSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.settingsPaneSize) private var paneSize
+    @State private var confirmClearStats = false
+
+    var body: some View {
+        WatchStatsReader { snapshot, today in
+            let width = max(1, paneSize.width)
+            let spacing: CGFloat = 12
+            let wide = width >= 500
+            let column = wide ? max(1, (width - spacing) / 2) : width
+            // 高度充足时放大格子但不超过 22；窗口较矮时缩小，尽量完整显示热力图。
+            let maxCell: CGFloat = min(22, max(12, (paneSize.height - 210) / 7))
+            let dates = watchHeatmapDates(today: today)
+            VStack(alignment: .leading, spacing: 14) {
+                Group {
+                    if wide {
+                        EqualHeightColumns(spacing: spacing) {
+                            WatchSummaryCard(snapshot: snapshot, today: today, dates: dates, colors: model.appearance)
+                            WatchHeatmapCard(snapshot: snapshot, today: today, dates: dates, colors: model.appearance,
+                                             width: column, maxCell: maxCell)
+                        }
+                    } else {
+                        VStack(spacing: spacing) {
+                            WatchSummaryCard(snapshot: snapshot, today: today, dates: dates, colors: model.appearance)
+                            WatchHeatmapCard(snapshot: snapshot, today: today, dates: dates, colors: model.appearance,
+                                             width: column, maxCell: maxCell)
+                        }
+                    }
+                }
+                .frame(width: width)
+
+                let empty = snapshot.totalMillis == 0
+                let theme = model.appearance
+                HStack(spacing: 10) {
+                    if empty {
+                        Text("暂无记录").font(.caption).foregroundStyle(theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Button(role: .destructive) {
+                        confirmClearStats = true
+                    } label: {
+                        Label("清空观看统计", systemImage: "calendar")
+                    }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: Color.red, foreground: empty ? theme.muted : Color.red, cornerRadius: AppButtonRadius.large, fontWeight: .regular))
+                    .disabled(empty)
+                    .accessibilityIdentifier("storage.clearWatchStats")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .alert("清空观看统计？", isPresented: $confirmClearStats) {
+            Button("取消", role: .cancel) {}
+            Button("确认清空", role: .destructive) { WatchTimeTracker.shared.clear() }
+        } message: {
+            Text("将永久删除本机所有观看时长和热力图数据。观看历史和续播进度会保留。")
+        }
+    }
+}
+
+/// 下载：下载管理直接显示在设置窗口右侧，下方是下载位置设置。
+struct DownloadsSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var downloads = DownloadLibrary.shared
+    @State private var choosingDownloadFolder = false
+    @State private var downloadFolderError: String?
+    @State private var removals = [SavedEpisode]()
+
+    private var groups: [[SavedEpisode]] {
+        var seen = Set<String>()
+        let all = Dictionary(grouping: downloads.saved, by: { $0.drama.id })
+        return downloads.saved.compactMap { entry in
+            seen.insert(entry.drama.id).inserted ? all[entry.drama.id]?.sorted { $0.episode.index < $1.episode.index } : nil
+        }
     }
 
-    private func refreshCacheSize() async {
-        cacheBytes = await AppCacheStorage.measure().totalBytes
+    var body: some View {
+        let theme = model.appearance
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: "下载管理", footer: "请保持应用在前台。暂停后会从该集开头重试，已完成的分集不受影响。") {
+                downloadManager(theme: theme)
+            }
+
+            SettingsCard(title: "下载位置", footer: "下载目录只保存 .mp4 剧集文件，下载记录与队列由应用单独管理。更改位置只影响之后下载的剧集，已下载的文件仍保留在原位置并可正常播放。") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(downloads.usesCustomDirectory ? "自定义位置" : "默认位置")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                    Text(downloads.mediaDirectory.path)
+                        .font(.footnote.monospaced())
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("storage.downloadDirectory.path")
+                }
+                Button {
+                    downloadFolderError = nil
+                    choosingDownloadFolder = true
+                } label: {
+                    Label("更改下载位置…", systemImage: "folder")
+                }
+                .buttonStyle(CompactActionButtonStyle(tint: theme.accent, foreground: theme.onAccent))
+                .accessibilityIdentifier("storage.downloadDirectory.choose")
+                if downloads.usesCustomDirectory {
+                    Button(role: .destructive) {
+                        downloads.resetMediaDirectory()
+                        downloadFolderError = nil
+                    } label: {
+                        Label("恢复默认位置", systemImage: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: Color.red, foreground: Color.red, cornerRadius: AppButtonRadius.large, fontWeight: .regular))
+                    .accessibilityIdentifier("storage.downloadDirectory.reset")
+                }
+                if let downloadFolderError {
+                    Label(downloadFolderError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .fileImporter(isPresented: $choosingDownloadFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                let ok = downloads.setMediaDirectory(url)
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                if !ok { downloadFolderError = downloads.message ?? "无法使用该文件夹，请重新选择。" }
+                if ok { downloadFolderError = nil }
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError {
+                    downloadFolderError = "选择文件夹失败：\(error.localizedDescription)"
+                }
+            }
+        }
+        .confirmationDialog("删除选中的 \(removals.count) 集下载？", isPresented: Binding(
+            get: { !removals.isEmpty }, set: { if !$0 { removals = [] } }), titleVisibility: .visible, presenting: removals) { entries in
+            Button("删除下载", role: .destructive) { entries.forEach(downloads.remove) }
+        }
     }
+
+    @ViewBuilder
+    private func downloadManager(theme: ThemeColors) -> some View {
+        if let message = downloads.message {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(Color.red)
+        }
+
+        if !downloads.jobs.isEmpty {
+            Text("下载队列")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.muted)
+            ForEach(downloads.jobs) { job in
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(job.drama.title) · 第 \(job.episode.index) 集")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(2)
+                        Text(job.state)
+                            .font(.caption)
+                            .foregroundStyle(theme.muted)
+                        if job.waiting {
+                            ProgressView(value: job.fraction)
+                                .tint(theme.accent)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Button(job.waiting ? "暂停" : (job.state == "已暂停" ? "继续" : "重试")) { downloads.toggle(job) }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                        .buttonStyle(.plain)
+                    Button("取消", role: .destructive) { downloads.cancel(job) }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.plain)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+
+        if downloads.saved.isEmpty && downloads.jobs.isEmpty {
+            Label("在剧集详情或播放页的「更多」中选择下载", systemImage: "arrow.down.circle")
+                .font(.subheadline)
+                .foregroundStyle(theme.ink.opacity(0.82))
+        }
+
+        ForEach(groups, id: \.first?.drama.id) { group in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(group.first?.drama.title ?? "")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(2)
+                    Spacer(minLength: 8)
+                    Button("删除整剧") { removals = group }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                        .buttonStyle(.plain)
+                }
+                ForEach(group) { entry in
+                    HStack(spacing: 8) {
+                        Button {
+                            let episodes = group.map(\.episode)
+                            let detail = DramaDetail(drama: entry.drama, episodes: episodes)
+                            model.play(detail, index: group.firstIndex(where: { $0.id == entry.id }), offlineOnly: true)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.circle.fill")
+                                    .foregroundStyle(theme.accent)
+                                Text("第 \(entry.episode.index) 集")
+                                    .foregroundStyle(theme.ink)
+                                Spacer(minLength: 8)
+                                Text(entry.definition + " · " + ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file))
+                                    .font(.caption)
+                                    .foregroundStyle(theme.muted)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("download.play." + entry.id)
+                        Button {
+                            removals = [entry]
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.muted)
+                        .accessibilityLabel("删除第 \(entry.episode.index) 集下载")
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+}
+
+/// 版本更新入口卡片（iOS 单页设置使用）。
+struct UpdateSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var updates = UpdateService.shared
+
+    private var updateRowSubtitle: String {
+        if updates.phase == .downloading {
+            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
+            return "正在下载更新包 \(pct)%"
+        }
+        if updates.phase == .ready, let manifest = updates.manifest {
+            return "v\(manifest.version) 已校验就绪 · 点此导出"
+        }
+        if updates.hasPendingUpdate, let manifest = updates.manifest {
+            return "发现新版本 v\(manifest.version) · 点此查看"
+        }
+        return "当前 v\(appShortVersion) · 检查是否有新版本"
+    }
+
+    var body: some View {
+        SettingsCard(title: "版本更新") {
+            NavigationLink {
+                UpdateView()
+            } label: {
+                SettingsHubRow(
+                    title: "检查更新",
+                    subtitle: updateRowSubtitle,
+                    status: "",
+                    symbol: "arrow.triangle.2.circlepath",
+                    tint: model.appearance.accent
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("my.updates")
+        }
+    }
+}
+
+/// 关于：居中品牌卡片（logo、版本、说明、链接按钮、版权），macOS 设置窗口在卡片下方内嵌版本更新。
+struct AboutSettingsView: View {
+    var includesUpdates = false
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            aboutCard
+            if includesUpdates { UpdateInlineSettingsView() }
+        }
+        .accessibilityIdentifier("my.aboutSection")
+    }
+
+    private var aboutCard: some View {
+        let theme = model.appearance
+        return SettingsCard {
+            VStack(spacing: 12) {
+                Image("HawthornLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityHidden(true)
+
+                VStack(spacing: 5) {
+                    Text("有个果 for macOS")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                    Text("版本 \(appVersionText)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.muted)
+                    VStack(spacing: 3) {
+                        Text("为桌面提供更好体验。")
+                        Text("基于 OOIUa/hongguo-ios 修改。")
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.muted)
+                    .padding(.top, 8)
+                }
+
+                HStack(spacing: 10) {
+                    Link(destination: URL(string: "https://github.com/OOIUa/hongguo-ios")!) {
+                        aboutPill("iOS 原版项目", theme: theme)
+                    }
+                    .buttonStyle(.plain)
+                    Link(destination: URL(string: "https://github.com/OOIUa/hongguo-android")!) {
+                        aboutPill("Android 原项目", theme: theme)
+                    }
+                    .buttonStyle(.plain)
+                    Link(destination: URL(string: "https://github.com/keance1/hongguo-mac")!) {
+                        aboutPill("在 GitHub 上查看", theme: theme)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 6)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("GPL-3.0-only 开源许可")
+                    Text("·")
+                    Text("© 2026 有个果")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(theme.muted)
+                .padding(.top, 6)
+                .accessibilityLabel("GPL-3.0 开源许可")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private func aboutPill(_ title: String, theme: ThemeColors) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+        return Text(title)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(theme.accent)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(Color.clear, in: shape)
+            .overlay(shape.stroke(theme.accent, lineWidth: 1))
+            .contentShape(shape)
+    }
+}
+
+private var appShortVersion: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+}
+
+private var appVersionText: String {
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    return "\(appShortVersion) (\(build))"
 }
 
 private struct SettingsHubRow: View {
@@ -145,12 +543,14 @@ private struct SettingsHubRow: View {
     let status: String
     let symbol: String
     let tint: Color
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
+        let theme = model.appearance
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(theme.onAccent)
                 .frame(width: 30, height: 30)
                 .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .accessibilityHidden(true)
@@ -160,7 +560,7 @@ private struct SettingsHubRow: View {
                     .font(.body.weight(.medium))
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
             }
 
@@ -168,133 +568,808 @@ private struct SettingsHubRow: View {
 
             Text(status)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.muted)
                 .lineLimit(1)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.muted)
         }
         .padding(.vertical, 3)
-    }
-}
-
-/// 外观设置：主题样式预览选择 + 外观模式（跟随系统 / 浅色 / 深色）。
-struct AppearanceSettingsView: View {
-    @EnvironmentObject private var model: AppModel
-
-    private var appearanceModeBinding: Binding<AppearanceMode> {
-        Binding(get: { model.currentMode }, set: { model.appearanceMode = $0 })
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 10) {
-                    ForEach(AppTheme.allCases) { theme in
-                        Button {
-                            model.theme = theme
-                        } label: {
-                            ThemeOptionTile(theme: theme, selected: model.theme == theme, dark: model.isDark)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("\(theme.name)主题")
-                        .accessibilityAddTraits(model.theme == theme ? .isSelected : [])
-                        .accessibilityIdentifier("theme.option.\(theme.rawValue)")
-                    }
-                }
-                .padding(.vertical, 6)
-            } header: {
-                Text("主题样式")
-            } footer: {
-                Text(model.theme.subtitle)
-            }
-
-            Section {
-                Picker("外观模式", selection: appearanceModeBinding) {
-                    ForEach(AppearanceMode.allCases) { mode in
-                        Text(mode.name).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("appearance.mode")
-            } header: {
-                Text("外观模式")
-            } footer: {
-                Text("三套主题都有浅色和深色。选择“跟随系统”后，会随系统自动切换。沉浸暗场的刷剧画面始终保持深色。")
-            }
-
-            Section("倍速弹窗") {
-                ForEach(SpeedPopupStyle.allCases, id: \.self) { style in
-                    let selected = model.speedPopupStyle == style
-                    Button {
-                        model.speedPopupStyle = style
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: style.symbol)
-                                .font(.system(size: 16, weight: .medium))
-                                .frame(width: 34, height: 34)
-                                .background(model.appearance.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(style.title).font(.body.weight(.medium)).foregroundStyle(.primary)
-                                Text(style.hint).font(.caption).foregroundStyle(.secondary)
-                            }
-                            .foregroundStyle(model.appearance.ink)
-                            Spacer(minLength: 0)
-                            if selected { Image(systemName: "checkmark").font(.body.bold()) }
-                        }
-                        .foregroundStyle(model.appearance.accent)
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(style.title)
-                    .accessibilityHint(style.hint)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("appearance.speed.\(style.rawValue)")
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .appBackground(model.appearance)
-        .tint(model.appearance.accent)
-        .navigationTitle("外观设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .secondaryPage()
-    }
-}
-
-/// Miniature 9:16 home screen preview drawn in each theme's own palette.
-private struct ThemeOptionTile: View {
-    let theme: AppTheme
-    let selected: Bool
-    let dark: Bool
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ThemeMiniatureArtwork(theme: theme, dark: dark)
-                .aspectRatio(9 / 16, contentMode: .fit)
-                .frame(maxWidth: 112)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(selected ? model.appearance.accent : Color.primary.opacity(0.12), lineWidth: selected ? 2.5 : 1)
-                )
-
-            HStack(spacing: 4) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(selected ? model.appearance.accent : .secondary)
-                Text(theme.name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(selected ? model.appearance.ink : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-        }
-        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
     }
 }
 
+/// 通用（设置窗口）：外观、播放、画质、倍速、预约提醒五组卡片集中在一页。
+struct GeneralSettingsView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            AppearanceSettingsView()
+            PlaybackSettingsView()
+            QualitySettingsView()
+            SpeedSettingsView()
+            DanmakuSettingsView()
+            ReservationReminderSettingsView()
+        }
+    }
+}
+
+/// 外观设置：外观模式（跟随系统 / 浅色 / 深色）。主题样式已固定，不再提供切换。
+struct AppearanceSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: "外观") {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        let selected = model.currentMode == mode
+                        Button {
+                            model.appearanceMode = mode
+                        } label: {
+                            SettingsPreviewTile(title: mode.name, selected: selected, previewHeight: 72) {
+                                AppearanceModePreview(mode: mode)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(mode.name)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("appearance.mode.\(mode.rawValue)")
+                    }
+                }
+                .accessibilityIdentifier("appearance.mode")
+                .padding(.vertical, 2)
+            }
+            SettingsCard(title: "主题色", footer: "主题色用于文字、图标与选中强调；主题色2固定为浅色纯白、深色同右侧背景。") {
+                HStack(alignment: .top, spacing: 16) {
+                    themeColumn(title: "浅色模式", dark: false, accentHex: $model.lightAccentHex)
+                    Rectangle()
+                        .fill(model.appearance.separator)
+                        .frame(width: 1)
+                        .frame(maxHeight: .infinity)
+                    themeColumn(title: "深色模式", dark: true, accentHex: $model.darkAccentHex)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// 单侧主题色栏：模式标题 + 主题色 + 对应预览（主题色2 固定为浅色纯白 / 深色右侧背景）。
+    private func themeColumn(title: String, dark: Bool, accentHex: Binding<UInt32>) -> some View {
+        let theme = model.appearance
+        let secondary: Color = dark ? Color(hex: 0x1C1C1E) : .white
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.muted)
+            accentRow(title: "主题色", hex: accentHex, identifier: dark ? "appearance.theme.dark" : "appearance.theme.light")
+            ThemePairPreview(dark: dark, accent: Color(hex: accentHex.wrappedValue), secondary: secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func accentRow(title: String, hex: Binding<UInt32>, identifier: String) -> some View {
+        let theme = model.appearance
+        return HStack(spacing: 12) {
+            Text(title)
+                .font(.body)
+                .foregroundStyle(theme.ink)
+            Spacer(minLength: 8)
+            Text(String(format: "#%06X", hex.wrappedValue))
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.muted)
+            ThemeColorPicker(hex: hex, identifier: identifier)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// 主题色与主题色2的简易抽象预览：左侧栏用主题色2，右侧主区展示主题色文字/指示与主题色2主按钮。
+private struct ThemePairPreview: View {
+    let dark: Bool
+    let accent: Color
+    let secondary: Color
+
+    var body: some View {
+        let contentBG = dark ? Color(hex: 0x1C1C1E) : Color.white
+        let ink = dark ? Color.white : Color.black
+        let border = dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
+        let divider = dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Capsule().fill(accent.opacity(0.85)).frame(width: 16, height: 4)
+                    Capsule().fill(ink.opacity(0.28)).frame(width: 12, height: 4)
+                    Capsule().fill(ink.opacity(0.28)).frame(width: 14, height: 4)
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 10)
+                .frame(width: 30, alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(secondary)
+                Rectangle().fill(divider).frame(width: 1).frame(maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Circle().fill(accent).frame(width: 7, height: 7)
+                        Capsule().fill(ink.opacity(0.55)).frame(width: 34, height: 5)
+                    }
+                    Capsule()
+                        .fill(secondary)
+                        .overlay(Capsule().stroke(accent, lineWidth: 1))
+                        .frame(width: 56, height: 15)
+                    Capsule().fill(ink.opacity(0.18)).frame(width: 42, height: 4)
+                }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(contentBG)
+            }
+            .frame(height: 68)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(border, lineWidth: 1))
+        }
+    }
+}
+
+/// 主题色选择器（组合）：色块按钮打开小面板 = 预设色板 + HSV（色相/饱和度/明度）滑条 + 十六进制输入。
+private struct ThemeColorPicker: View {
+    @Binding var hex: UInt32
+    var identifier: String
+    @EnvironmentObject private var model: AppModel
+    @State private var showPanel = false
+    @State private var hue: Double = 0
+    @State private var saturation: Double = 0
+    @State private var brightness: Double = 0
+    @State private var hexText = ""
+
+    /// 预设色板：前两个为原有默认浅/深主题色，其余为常用低饱和与强调色。
+    private static let presets: [UInt32] = [
+        0x8B2B28, 0x671215, 0xB3261E, 0xD1432F, 0xE07A5F, 0xD98C00, 0xC9A227, 0x6A994E,
+        0x2D6A4F, 0x0F766E, 0x1D4ED8, 0x3B5BDB, 0x5B4B8A, 0x7C3AED, 0xA23D8E, 0x4B5563,
+    ]
+
+    var body: some View {
+        let theme = model.appearance
+        Button {
+            if !showPanel { syncFromBinding() }
+            showPanel.toggle()
+        } label: {
+            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(hex: hex))
+                .frame(width: 30, height: 22)
+                .overlay(shape.stroke(theme.muted.opacity(0.35), lineWidth: 1))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择主题色")
+        .accessibilityIdentifier(identifier)
+        .popover(isPresented: $showPanel, arrowEdge: .bottom) {
+            panel
+        }
+        .onAppear { syncFromBinding() }
+        .onChange(of: hex) { value in
+            if Self.rgbHex(hue: hue, saturation: saturation, brightness: brightness) != value {
+                let c = Self.hsv(from: value)
+                hue = c.h; saturation = c.s; brightness = c.v
+            }
+            let raw = hexText.replacingOccurrences(of: "#", with: "")
+            if raw.count != 6 || UInt32(raw, radix: 16) != value {
+                hexText = String(format: "#%06X", value)
+            }
+        }
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            presetGrid
+            sliders
+            hexRow
+        }
+        .padding(14)
+        .frame(width: 252)
+    }
+
+    private var presetGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+            ForEach(Self.presets, id: \.self) { preset in
+                presetSwatch(preset)
+            }
+        }
+    }
+
+    private func presetSwatch(_ preset: UInt32) -> some View {
+        let theme = model.appearance
+        let selected = preset == hex
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return Button { apply(preset) } label: {
+            shape
+                .fill(Color(hex: preset))
+                .frame(width: 22, height: 22)
+                .overlay(shape.stroke(selected ? theme.ink : theme.muted.opacity(0.25), lineWidth: selected ? 2 : 1))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(format: "#%06X", preset))
+    }
+
+    private var sliders: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ColorGradientSlider(value: Binding(get: { hue }, set: { hue = $0; updateFromSliders() }),
+                                gradient: hueGradient)
+            ColorGradientSlider(value: Binding(get: { saturation }, set: { saturation = $0; updateFromSliders() }),
+                                gradient: saturationGradient)
+            ColorGradientSlider(value: Binding(get: { brightness }, set: { brightness = $0; updateFromSliders() }),
+                                gradient: brightnessGradient)
+        }
+    }
+
+    private var saturationGradient: LinearGradient {
+        let start: Color = Color(hue: hue, saturation: 0, brightness: brightness)
+        let end: Color = Color(hue: hue, saturation: 1, brightness: brightness)
+        return LinearGradient(colors: [start, end], startPoint: .leading, endPoint: .trailing)
+    }
+
+    private var brightnessGradient: LinearGradient {
+        let end: Color = Color(hue: hue, saturation: saturation, brightness: 1)
+        return LinearGradient(colors: [.black, end], startPoint: .leading, endPoint: .trailing)
+    }
+
+    private var hexRow: some View {
+        let theme = model.appearance
+        return HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(hex: hex))
+                .frame(width: 34, height: 26)
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(theme.muted.opacity(0.35), lineWidth: 1))
+            TextField("", text: $hexText, prompt: Text("#RRGGBB").foregroundStyle(theme.muted), axis: .vertical)
+                .lineLimit(1)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.ink)
+                .tint(theme.ink)
+                .focusEffectDisabled()
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(theme.sidebar, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(theme.accent, lineWidth: 1))
+                .onSubmit { applyHexText() }
+                .onChange(of: hexText) { text in applyHexText(text) }
+        }
+    }
+
+    private var hueGradient: LinearGradient {
+        let stops: [Double] = [0, 1.0 / 6, 2.0 / 6, 3.0 / 6, 4.0 / 6, 5.0 / 6, 1.0]
+        let colors: [Color] = stops.map { Color(hue: $0, saturation: 1, brightness: 1) }
+        return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
+    }
+
+    private func syncFromBinding() {
+        let value = hex
+        let c = Self.hsv(from: value)
+        hue = c.h; saturation = c.s; brightness = c.v
+        hexText = String(format: "#%06X", value)
+    }
+
+    private func apply(_ value: UInt32) {
+        if hex != value { hex = value }
+        let c = Self.hsv(from: value)
+        hue = c.h; saturation = c.s; brightness = c.v
+        hexText = String(format: "#%06X", value)
+    }
+
+    private func updateFromSliders() {
+        let value = Self.rgbHex(hue: hue, saturation: saturation, brightness: brightness)
+        if hex != value { hex = value }
+        hexText = String(format: "#%06X", value)
+    }
+
+    private func applyHexText() {
+        let raw = hexText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard raw.count == 6, let value = UInt32(raw, radix: 16) else { return }
+        if value != hex {
+            hex = value
+            let c = Self.hsv(from: value)
+            hue = c.h; saturation = c.s; brightness = c.v
+        }
+    }
+
+    /// 输入到 6 位有效十六进制时即时生效。
+    private func applyHexText(_ text: String) {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard raw.count == 6, let value = UInt32(raw, radix: 16) else { return }
+        if value != hex {
+            hex = value
+            let c = Self.hsv(from: value)
+            hue = c.h; saturation = c.s; brightness = c.v
+        }
+    }
+
+    /// RGB(0xRRGGBB) → HSV（h/s/v 均为 0...1）。
+    private static func hsv(from value: UInt32) -> (h: Double, s: Double, v: Double) {
+        let r = Double((value >> 16) & 255) / 255
+        let g = Double((value >> 8) & 255) / 255
+        let b = Double(value & 255) / 255
+        let mx = max(r, g, b), mn = min(r, g, b), d = mx - mn
+        var h = 0.0
+        if d > 0 {
+            if mx == r { h = ((g - b) / d).truncatingRemainder(dividingBy: 6) }
+            else if mx == g { h = (b - r) / d + 2 }
+            else { h = (r - g) / d + 4 }
+            h /= 6
+            if h < 0 { h += 1 }
+        }
+        return (h, mx == 0 ? 0 : d / mx, mx)
+    }
+
+    /// HSV（0...1）→ RGB(0xRRGGBB)。
+    private static func rgbHex(hue: Double, saturation: Double, brightness: Double) -> UInt32 {
+        let h = (hue - hue.rounded(.down)) * 6
+        let i = Int(h), f = h - Double(i)
+        let p = brightness * (1 - saturation)
+        let q = brightness * (1 - f * saturation)
+        let t = brightness * (1 - (1 - f) * saturation)
+        let (r, g, b): (Double, Double, Double)
+        switch ((i % 6) + 6) % 6 {
+        case 0: (r, g, b) = (brightness, t, p)
+        case 1: (r, g, b) = (q, brightness, p)
+        case 2: (r, g, b) = (p, brightness, t)
+        case 3: (r, g, b) = (p, q, brightness)
+        case 4: (r, g, b) = (t, p, brightness)
+        default: (r, g, b) = (brightness, p, q)
+        }
+        func channel(_ x: Double) -> UInt32 { UInt32((min(max(x, 0), 1) * 255).rounded()) }
+        return (channel(r) << 16) | (channel(g) << 8) | channel(b)
+    }
+}
+
+/// 主题色取色面板内的渐变滑条（0...1）。
+private struct ColorGradientSlider: View {
+    @Binding var value: Double
+    let gradient: LinearGradient
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let thumb: CGFloat = 16
+            let x = thumb / 2 + CGFloat(min(max(value, 0), 1)) * (width - thumb)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(gradient)
+                    .frame(height: 10)
+                    .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: thumb, height: thumb)
+                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                    .overlay(Circle().stroke(Color.black.opacity(0.10), lineWidth: 1))
+                    .position(x: x, y: geo.size.height / 2)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                let next = Double((gesture.location.x - thumb / 2) / (width - thumb))
+                value = min(max(next, 0), 1)
+            })
+        }
+        .frame(height: 22)
+    }
+}
+
+/// 画质：默认播放清晰度。
+struct QualitySettingsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: "清晰度", footer: "默认清晰度为自动，本集无所选档位时自动匹配最接近画质。") {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(PlaybackQuality.options, id: \.self) { option in
+                        let selected = PlaybackQuality.normalize(model.playbackQuality) == option
+                        Button {
+                            model.playbackQuality = option
+                        } label: {
+                            SettingsPreviewTile(title: PlaybackQuality.label(option), selected: selected, previewHeight: 72) {
+                                QualityPreview(quality: option)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(PlaybackQuality.label(option))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("settings.quality.\(PlaybackQuality.label(option))")
+                    }
+                }
+                .accessibilityIdentifier("settings.quality")
+                .padding(.vertical, 2)
+            }
+        }
+    }
+}
+
+/// 倍速：默认播放倍速与倍速浮窗两种样式（预览图选择）。
+struct SpeedSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: "倍速", footer: "长按播放画面可临时 2× 加速，当前倍速高于 2× 时保持当前倍速。") {
+                PlaybackSpeedControls(speed: model.speed, accent: model.appearance.accent, identifier: "settings.speed",
+                                      title: "倍速", commit: { model.speed = $0 })
+                    .padding(.vertical, 4)
+            }
+
+            SettingsCard(title: "倍速浮窗", footer: "播放时点击倍速按钮打开；两种浮窗都支持鼠标滚轮精细调速。") {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(SpeedPopupStyle.allCases, id: \.self) { style in
+                        let selected = model.speedPopupStyle == style
+                        Button {
+                            model.speedPopupStyle = style
+                        } label: {
+                            SpeedPopupStyleTile(style: style, selected: selected)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(style.title)
+                        .accessibilityHint(style.hint)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("appearance.speed.\(style.rawValue)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+}
+
+/// 设置页预览选项卡：上方简易示意图，下方名称；外壳与倍速浮窗预览卡片一致。
+private struct SettingsPreviewTile<Preview: View>: View {
+    let title: String
+    let selected: Bool
+    var previewHeight: CGFloat = 74
+    @ViewBuilder var preview: () -> Preview
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let theme = model.appearance
+        VStack(spacing: 7) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(theme.dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
+                preview()
+            }
+            .frame(height: previewHeight)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            Text(title)
+                .font(.system(size: 13, weight: selected ? .bold : .medium))
+                .foregroundStyle(selected ? theme.accent : theme.ink)
+                .lineLimit(1)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .background(
+            selected
+                ? theme.accent.opacity(theme.dark ? 0.18 : 0.09)
+                : (theme.dark ? Color.white.opacity(0.04) : Color.black.opacity(0.025)),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(selected ? theme.accent : theme.muted.opacity(0.18), lineWidth: selected ? 1.5 : 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// 外观模式示意：浅色/深色小窗口，跟随系统为左右半窗拼接。
+private struct AppearanceModePreview: View {
+    let mode: AppearanceMode
+
+    var body: some View {
+        Group {
+            switch mode {
+            case .system:
+                HStack(spacing: 0) {
+                    miniWindow(dark: false)
+                    miniWindow(dark: true)
+                }
+            case .light:
+                miniWindow(dark: false)
+            case .dark:
+                miniWindow(dark: true)
+            }
+        }
+        .frame(width: 108, height: 54)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+        )
+    }
+
+    private func miniWindow(dark: Bool) -> some View {
+        let bg: Color = dark ? Color(hex: 0x1C1C1E) : Color.white
+        let dot: Color = dark ? Color.white.opacity(0.30) : Color.black.opacity(0.16)
+        let strong: Color = dark ? Color.white.opacity(0.80) : Color.black.opacity(0.52)
+        let weak: Color = dark ? Color.white.opacity(0.24) : Color.black.opacity(0.13)
+        return ZStack(alignment: .topLeading) {
+            bg
+            VStack(alignment: .leading, spacing: 3.5) {
+                HStack(spacing: 2.5) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        Circle().fill(dot).frame(width: 3.5, height: 3.5)
+                    }
+                }
+                Capsule().fill(strong).frame(width: 22, height: 4)
+                Capsule().fill(weak).frame(width: 28, height: 3.5)
+                Capsule().fill(weak).frame(width: 16, height: 3.5)
+                RoundedRectangle(cornerRadius: 2.5).fill(weak).frame(width: 20, height: 10)
+            }
+            .padding(6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// 播放模式示意：沉浸铺满深色画面；传统为主窗口内嵌播放区。
+private struct PlaybackModePreview: View {
+    let mode: PlaybackMode
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let theme = model.appearance
+        switch mode {
+        case .immersive:
+            ZStack {
+                LinearGradient(
+                    colors: [Color(hex: 0x3A2420), Color(hex: 0x0D0D10)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Image(systemName: "play.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 24, height: 24)
+                    .background(.white.opacity(0.16), in: Circle())
+                VStack {
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Capsule().fill(theme.accent).frame(width: 34, height: 2.5)
+                        Capsule().fill(.white.opacity(0.32)).frame(width: 16, height: 2.5)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .traditional:
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(0..<3, id: \.self) { index in
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(index == 0 ? theme.accent.opacity(0.85) : theme.muted.opacity(0.28))
+                            .frame(width: 16, height: 4.5)
+                    }
+                }
+                .padding(.horizontal, 7)
+                .frame(maxHeight: .infinity)
+                .background(theme.fill)
+
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(hex: 0x3A2420), Color(hex: 0x0D0D10)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 20, height: 20)
+                        .background(.white.opacity(0.16), in: Circle())
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 3) {
+                            Capsule().fill(theme.accent).frame(width: 24, height: 2)
+                            Capsule().fill(.white.opacity(0.3)).frame(width: 10, height: 2)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.bottom, 5)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .padding(6)
+            }
+            .frame(width: 160, height: 60)
+            .background(theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.muted.opacity(0.25), lineWidth: 1)
+            )
+        }
+    }
+}
+
+/// 画质示意：小屏幕内的像素块越细表示清晰度越高；自动档显示 AUTO。
+private struct QualityPreview: View {
+    let quality: String
+    @EnvironmentObject private var model: AppModel
+
+    private var grid: (cols: Int, rows: Int)? {
+        switch quality {
+        case "480p": return (4, 2)
+        case "720p": return (6, 3)
+        case "1080p": return (8, 4)
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        let theme = model.appearance
+        GeometryReader { geo in
+            let screenWidth = min(max(geo.size.width - 8, 72), 104)
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.dark ? Color(hex: 0x2C2C2E) : Color.white)
+                    .frame(width: screenWidth, height: 48)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(theme.muted.opacity(0.25), lineWidth: 1)
+                    )
+
+                if let grid {
+                    VStack(spacing: 1.5) {
+                        ForEach(0..<grid.rows, id: \.self) { row in
+                            HStack(spacing: 1.5) {
+                                ForEach(0..<grid.cols, id: \.self) { col in
+                                    RoundedRectangle(cornerRadius: 1.2)
+                                        .fill(pixelColor(row: row, col: col, theme: theme))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                            }
+                        }
+                    }
+                    .padding(6)
+                    .frame(width: screenWidth - 8, height: 40)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("AUTO")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .tracking(0.6)
+                    }
+                    .foregroundStyle(theme.accent)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    private func pixelColor(row: Int, col: Int, theme: ThemeColors) -> Color {
+        if (row + col) % 3 == 0 { return theme.accent.opacity(theme.dark ? 0.9 : 0.82) }
+        if (row * 2 + col) % 5 == 0 { return theme.muted.opacity(0.55) }
+        return theme.muted.opacity(theme.dark ? 0.30 : 0.22)
+    }
+}
+
+/// 倍速浮窗样式预览卡片：上方为迷你预览图，下方为名称与说明；选中项用主题色描边和淡底。
+private struct SpeedPopupStyleTile: View {
+    let style: SpeedPopupStyle
+    let selected: Bool
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let theme = model.appearance
+        VStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(theme.dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
+                switch style {
+                case .glass: glassPreview(theme)
+                case .ruler: rulerPreview(theme)
+                }
+            }
+            .frame(height: 94)
+            .frame(maxWidth: .infinity)
+
+            Text(style.title)
+                .font(.system(size: 14, weight: selected ? .bold : .medium))
+                .foregroundStyle(selected ? theme.accent : theme.ink)
+            Text(style.hint)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity)
+        .background(
+            selected
+                ? theme.accent.opacity(theme.dark ? 0.18 : 0.09)
+                : (theme.dark ? Color.white.opacity(0.04) : Color.black.opacity(0.025)),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(selected ? theme.accent : theme.muted.opacity(0.18), lineWidth: selected ? 1.5 : 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func glassPreview(_ theme: ThemeColors) -> some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 5) {
+                Image(systemName: "gauge.medium")
+                Text("倍速")
+                Spacer(minLength: 0)
+                Text("1.00×")
+            }
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.white)
+
+            Capsule()
+                .fill(.white.opacity(0.22))
+                .frame(height: 4)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(theme.accent).frame(width: 48, height: 4)
+                }
+
+            HStack(spacing: 5) {
+                ForEach(["0.5×", "1.0×", "1.5×", "2.0×"], id: \.self) { label in
+                    Text(label)
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(label == "1.0×" ? 0.95 : 0.5))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 14)
+                        .background(
+                            Color.white.opacity(label == "1.0×" ? 0.16 : 0.07),
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        )
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: 176)
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0.78), Color.black.opacity(0.9)], startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+        )
+    }
+
+    private func rulerPreview(_ theme: ThemeColors) -> some View {
+        VStack(spacing: 5) {
+            HStack(alignment: .center, spacing: 4) {
+                ForEach(0..<17, id: \.self) { index in
+                    let center = index == 8
+                    Capsule()
+                        .fill(center ? theme.accent : Color.white.opacity(index % 4 == 0 ? 0.75 : 0.35))
+                        .frame(width: center ? 2.5 : 1.5, height: center ? 22 : (index % 4 == 0 ? 14 : 9))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 24)
+            Text("1.00×")
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.9))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(width: 176)
+        .background(Color.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+        )
+    }
+}
+
+/// Miniature 9:16 home screen preview drawn in each theme's own palette.
 private struct ThemeMiniatureArtwork: View {
     let theme: AppTheme
     let dark: Bool
@@ -428,8 +1503,102 @@ struct ThemePreview: View {
     }
 }
 
-/// 播放设置：自动连播、预加载、画中画、默认清晰度、默认倍速、默认开启官方弹幕。
+/// 播放设置（macOS）：播放模式。播放行为固定为默认配置，不再提供开关。
 struct PlaybackSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        #if targetEnvironment(macCatalyst)
+        let theme = model.appearance
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsCard(title: "播放") {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(PlaybackMode.allCases, id: \.self) { mode in
+                            let selected = model.playbackMode == mode
+                            Button {
+                                model.playbackMode = mode
+                            } label: {
+                                SettingsPreviewTile(title: mode.label, selected: selected, previewHeight: 76) {
+                                    PlaybackModePreview(mode: mode)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(mode.label)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("settings.playbackMode.\(mode.rawValue)")
+                        }
+                    }
+                    .accessibilityIdentifier("settings.playbackMode")
+                    .padding(.vertical, 2)
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("自动贴合")
+                                .font(.body)
+                                .foregroundStyle(theme.ink)
+                            Text("进入沉浸播放页时，窗口会按视频真实画面比例自动调整大小（只缩不放大；手动调整窗口时按改动的宽或高等比贴合）。推荐页和传统模式不会自动更改窗口。此功能依赖 Hammerspoon，自动贴合可关闭。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("自动贴合", isOn: $model.autoFitWindow)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .switchTrailingAligned()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("settings.autoFit")
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("自动居中")
+                                .font(.body)
+                                .foregroundStyle(theme.ink)
+                            Text("沉浸模式下，自动贴合或手动调整窗口大小后，窗口会在屏幕上居中一次。此功能依赖 Hammerspoon，自动居中可关闭。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("自动居中", isOn: $model.autoCenterWindow)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .switchTrailingAligned()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("settings.autoCenter")
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("传统模式保留主窗口，在推荐页的播放区域直接播放剧集。\n沉浸模式全窗口无边框播放，配合 Hammerspoon 模块会按视频真实画面比例自动调整窗口大小，横竖版画面都能贴合、减少黑边。不安装 Hammerspoon 依然可以正常使用，只是窗口无法自动调整大小。播放中也可在控制层切换。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link(destination: hammerspoonGuideURL) {
+                        Text("Hammerspoon 安装与 Lua 配置说明（GitHub）")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.hammerspoonGuide")
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+        #else
+        EmptyView()
+        #endif
+    }
+
+    private var hammerspoonGuideURL: URL {
+        // 直接把整串交给 URL 解析；对整串 addingPercentEncoding 会把 # 编码成 %23，链接打不开。
+        URL(string: "https://github.com/keance1/hongguo-mac/blob/main/README.md#hammerspoon-模块可选")
+            ?? URL(string: "https://github.com/keance1/hongguo-mac")!
+    }
+}
+
+/// 弹幕设置：默认开启官方弹幕、合并相同弹幕。
+struct DanmakuSettingsView: View {
     @EnvironmentObject private var model: AppModel
 
     private var danmakuEnabledBinding: Binding<Bool> {
@@ -444,100 +1613,29 @@ struct PlaybackSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("自动连播下一集", isOn: $model.autoNext)
-                    .accessibilityIdentifier("settings.autoNext")
-                Toggle("推荐预加载", isOn: $model.preloadRecommend)
-                    .accessibilityIdentifier("settings.preloadRecommend")
-                Toggle("下一集预加载", isOn: $model.preloadNext)
-                    .accessibilityIdentifier("settings.preloadNext")
-                Toggle("离开应用时自动进入画中画", isOn: $model.automaticPictureInPicture)
-                    .accessibilityIdentifier("settings.autoPiP")
-                Toggle("后台播放（息屏听剧）", isOn: $model.backgroundPlayback)
-                    .accessibilityIdentifier("settings.backgroundPlayback")
-                Toggle("竖屏默认隐藏状态栏", isOn: $model.portraitHideStatusBar)
-                    .accessibilityIdentifier("settings.portraitHideStatusBar")
-            } header: {
-                Text("播放行为")
-            } footer: {
-                Text("推荐预加载默认开启，在首页各频道提前缓存下一部剧的一小段视频。下一集预加载默认开启，播放正片时提前渐进预热下一集开头分块（手动上滑或自动连播均可复用），关闭后可节省额外流量。同时开启自动画中画和后台播放时，切出应用优先进入画中画，锁屏或小窗不可用时继续播放音频。开启竖屏默认隐藏状态栏后，竖屏播放自动隐藏顶部时间与电量栏；也可随时双指放大进入竖屏沉浸、双指捏合退出。")
-            }
-
-            Section {
-                Picker("首页画幅", selection: $model.feedAspectMode) {
-                    ForEach(FeedPicture.allCases, id: \.self) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("settings.feedAspectMode")
-            } header: {
-                Text("首页画幅")
-            } footer: {
-                Text("仅影响首页试看。自动适配会在裁切较少时铺满竖屏。完整显示保留全部画面，等比铺满可能裁切边缘。")
-            }
-
-            Section {
-                Picker("默认播放清晰度", selection: $model.playbackQuality) {
-                    ForEach(PlaybackQuality.options, id: \.self) { quality in
-                        Text(PlaybackQuality.label(quality)).tag(quality)
-                    }
-                }
-                .accessibilityIdentifier("settings.quality")
-
-                PlaybackSpeedControls(speed: model.speed, accent: model.appearance.accent, identifier: "settings.speed",
-                                      title: "默认播放倍速", commit: { model.speed = $0 })
-                    .padding(.vertical, 5)
-            } header: {
-                Text("画质与倍速")
-            } footer: {
-                Text("默认清晰度为自动，本集无所选档位时自动匹配最接近画质。长按播放画面可临时 2× 加速，当前倍速高于 2× 时保持当前倍速。")
-            }
-
-            Section {
-                Toggle("默认开启官方弹幕", isOn: danmakuEnabledBinding)
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: "弹幕", footer: "合并后，3 秒内相同的弹幕只显示一次，并标注条数。播放时也可在弹幕面板调整。") {
+                LabeledSwitchRow(title: "默认开启官方弹幕", isOn: danmakuEnabledBinding)
                     .accessibilityIdentifier("settings.danmaku")
-                Toggle("合并相同弹幕", isOn: $model.danmaku.mergeDuplicates)
+                LabeledSwitchRow(title: "合并相同弹幕", isOn: $model.danmaku.mergeDuplicates)
                     .accessibilityIdentifier("settings.danmakuMerge")
-            } header: {
-                Text("弹幕")
-            } footer: {
-                Text("合并后，3 秒内相同的弹幕只显示一次，并标注条数。播放时也可在弹幕面板调整。")
             }
-
         }
-        .scrollContentBackground(.hidden)
-        .appBackground(model.appearance)
-        .tint(model.appearance.accent)
-        .navigationTitle("播放设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .secondaryPage()
     }
 }
 
 /// 账号设置：账号状态概览、同步此后观看进度开关、进度上报状态与手动刷新、登录/导入与退出管理。
 struct AccountSettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var account = AccountService.shared
-    @State private var showImport = false
+    /// 设置窗口（Mac）传入：用同窗口覆盖层展示登录，不走 Catalyst sheet。
+    var loginPresenter: (() -> Void)? = nil
     @State private var showLogout = false
-    @State private var openHistory = false
-    @State private var accountSectionTarget: AccountSectionRoute?
-
-    private struct AccountSectionRoute: Hashable, Identifiable {
-        let section: Int
-        var id: Int { section }
-    }
-
-    private var visibleHistoryCount: Int {
-        library.visibleHistory(owner: account.historyOwner, cloud: account.history).count
-    }
+    @State private var showLogin = false
 
     private var statusDotColor: Color? {
-        if account.authenticated { return .green }
-        if account.hasCredentials { return .orange }
+        if account.authenticated { return model.appearance.accent }
+        if account.hasCredentials { return model.appearance.muted }
         return nil
     }
 
@@ -590,207 +1688,161 @@ struct AccountSettingsView: View {
     }
 
     var body: some View {
-        Form {
+        VStack(alignment: .leading, spacing: 18) {
             if let message = account.message {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(message)
-                            .font(.subheadline)
-                        Button("知道了") {
-                            account.clearMessage()
-                        }
+                HStack(alignment: .top, spacing: 10) {
+                    Text(message).font(.subheadline)
+                    Spacer(minLength: 0)
+                    Button("知道了") { account.clearMessage() }
                         .font(.caption.weight(.semibold))
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(.vertical, 2)
+                        .foregroundStyle(model.appearance.accent)
                 }
+                .padding(12)
+                .background(model.appearance.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            Section("账号状态") {
-                NavigationLink {
-                    AccountView()
-                } label: {
-                    HStack(spacing: 12) {
-                        AccountAvatar(url: account.avatarURL, size: 46) {
-                            Image(systemName: "person.crop.circle.fill")
-                                .font(.system(size: 42))
-                                .foregroundStyle(account.authenticated ? model.appearance.accent : .secondary)
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(displayTitle)
-                                .font(.headline)
+            SettingsCard(title: "账号状态") {
+                HStack(spacing: 14) {
+                    AccountAvatar(url: account.avatarURL, size: 56) {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.system(size: 50))
+                            .foregroundStyle(account.authenticated ? model.appearance.accent : model.appearance.muted)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(displayTitle)
+                            .font(.system(size: 18, weight: .semibold))
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            if let dotColor = statusDotColor {
+                                Circle().fill(dotColor).frame(width: 7, height: 7)
+                            }
+                            Text(displaySubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(model.appearance.muted)
                                 .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+
+                if account.localReadFailed {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Button("重新读取本机账号") { Task { await account.retrySavedAccount() } }
+                            .buttonStyle(CompactSecondaryButtonStyle(stroke: model.appearance.accent, foreground: model.appearance.accent, cornerRadius: AppButtonRadius.large))
+                    }
+                } else if account.hasCredentials {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Button {
+                            Task { await account.verify() }
+                        } label: {
                             HStack(spacing: 6) {
-                                if let dotColor = statusDotColor {
-                                    Circle()
-                                        .fill(dotColor)
-                                        .frame(width: 7, height: 7)
-                                }
-                                Text(displaySubtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                Label(account.busy ? "正在验证账号…" : "重新验证已保存账号", systemImage: "checkmark.shield")
+                                if account.busy { ProgressView().controlSize(.small) }
                             }
                         }
-
-                        Spacer(minLength: 4)
-
-                        Text(account.authenticated ? "我的账号" : (account.hasCredentials || account.localReadFailed ? "管理" : "去登录"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(account.authenticated ? .secondary : model.appearance.accent)
+                        .buttonStyle(CompactActionButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent))
+                        .disabled(account.busy)
                     }
-                    .padding(.vertical, 4)
-                }
-
-                if account.authenticated {
+                } else {
                     HStack(spacing: 0) {
-                        quickStatButton(value: visibleHistoryCount, label: "观看历史") {
-                            openHistory = true
+                        Spacer(minLength: 0)
+                        Button {
+                            if let loginPresenter { loginPresenter() } else { showLogin = true }
+                        } label: {
+                            Label("登录", systemImage: "person.crop.circle.badge.plus")
                         }
-                        quickStatButton(value: model.visibleFavorites.count, label: "收藏", emphasized: true) {
-                            accountSectionTarget = AccountSectionRoute(section: 0)
-                        }
-                        quickStatButton(value: account.likes.count, label: "点赞") {
-                            accountSectionTarget = AccountSectionRoute(section: 3)
-                        }
-                        quickStatButton(value: account.reservations.count, label: "预约") {
-                            accountSectionTarget = AccountSectionRoute(section: 2)
-                        }
+                        .buttonStyle(CompactActionButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent))
+                        .disabled(account.busy)
+                        .accessibilityIdentifier("settings.account.login")
                     }
-                    .padding(.vertical, 4)
-                } else if account.localReadFailed {
-                    Button("重新读取本机账号") { Task { await account.retrySavedAccount() } }
-                } else if account.hasCredentials {
-                    Button {
-                        Task { await account.verify() }
-                    } label: {
-                        HStack {
-                            Label(account.busy ? "正在验证账号…" : "重新验证已保存账号", systemImage: "checkmark.shield")
-                            Spacer()
-                            if account.busy { ProgressView() }
-                        }
-                    }
-                    .disabled(account.busy)
                 }
-            }
 
-            Section {
-                Toggle("同步此后观看进度", isOn: $account.progressUploadsEnabled)
+            }
+            .accessibilityIdentifier("settings.account")
+
+            SettingsCard(title: "同步与数据", footer: syncToggleFooter) {
+                LabeledSwitchRow(title: "同步此后观看进度", isOn: $account.progressUploadsEnabled)
                     .disabled(!account.authenticated || account.busy)
                     .accessibilityIdentifier("settings.account.sync")
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("进度上报状态")
-                            .font(.body)
+                        Text("进度上报状态").font(.body)
                         Text(uploadStatusSubtitle)
                             .font(.caption)
-                            .foregroundStyle(account.authenticated && account.pendingProgressCount > 0 ? Color.orange : .secondary)
+                            .foregroundStyle(account.authenticated && account.pendingProgressCount > 0 ? model.appearance.accent : model.appearance.muted)
                     }
                     Spacer(minLength: 8)
                     if account.authenticated && account.progressUploadsEnabled && account.pendingProgressCount > 0 && !account.busy {
-                        Button("立即上报") {
-                            account.flushPendingUploads()
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .accessibilityIdentifier("settings.account.flush")
+                        Button("立即上报") { account.flushPendingUploads() }
+                            .buttonStyle(CompactSecondaryButtonStyle(stroke: model.appearance.accent, foreground: model.appearance.accent, cornerRadius: AppButtonRadius.large))
+                            .accessibilityIdentifier("settings.account.flush")
                     } else {
                         Text(account.authenticated ? (account.progressUploadsEnabled ? "自动上报" : "已关闭") : "仅本机")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(account.authenticated && account.progressUploadsEnabled ? Color.green : .secondary)
+                            .foregroundStyle(account.authenticated && account.progressUploadsEnabled ? model.appearance.accent : model.appearance.muted)
                     }
                 }
                 .padding(.vertical, 2)
 
                 let canRefresh = (account.authenticated || account.hasCredentials) && !account.busy
-                Button {
-                    Task {
-                        if account.authenticated {
-                            await account.refresh()
-                        } else {
-                            await account.verify()
-                        }
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text((!account.authenticated && account.hasCredentials) ? "重新验证并刷新账号" : "刷新账号数据")
+                        Text(account.busy ? "正在与红果云端同步数据…" : (account.authenticated ? "更新观看历史、收藏、点赞和预约" : (account.hasCredentials ? "恢复网络后可重新验证并刷新数据" : "登录红果账号后可手动刷新")))
+                            .font(.caption)
+                            .foregroundStyle(model.appearance.muted)
                     }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text((!account.authenticated && account.hasCredentials) ? "重新验证并刷新账号" : "刷新账号数据")
-                            Text(account.busy ? "正在与红果云端同步数据…" : (account.authenticated ? "更新观看历史、收藏、点赞和预约" : (account.hasCredentials ? "恢复网络后可重新验证并刷新数据" : "登录红果账号后可手动刷新")))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button {
+                        Task {
+                            if account.authenticated { await account.refresh() } else { await account.verify() }
                         }
-                        Spacer()
-                        if account.busy {
-                            ProgressView()
-                        } else {
+                    } label: {
+                        HStack(spacing: 6) {
+                            if account.busy {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
                             Text("刷新")
-                                .font(.subheadline)
-                                .foregroundStyle(canRefresh ? model.appearance.accent : .secondary)
                         }
                     }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: model.appearance.accent, foreground: canRefresh ? model.appearance.accent : model.appearance.muted, cornerRadius: AppButtonRadius.large))
+                    .disabled(!canRefresh)
+                    .accessibilityIdentifier("settings.account.refresh")
                 }
-                .disabled(!canRefresh)
-                .accessibilityIdentifier("settings.account.refresh")
-            } header: {
-                Text("同步与数据")
-            } footer: {
-                Text(syncToggleFooter)
             }
 
-            Section {
-                NavigationLink {
-                    AccountView()
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(account.authenticated ? "我的账号" : "登录与连接方式")
-                        Text(account.authenticated ? "查看账号的收藏、点赞和预约" : "支持手机验证码、官网与扫码登录")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            SettingsCard(title: "账号管理", footer: "观看历史与收藏会在登录后自动合并展示。开启同步后，只上传此后的观看进度。账号凭据经加密保存在本机，退出不会删除未登录时的记录。") {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(account.authenticated ? "已连接红果账号" : "未登录红果账号")
+                        .font(.body.weight(.medium))
+                    Text(account.authenticated ? "收藏、观看历史与预约自动合并展示" : "登录红果账号后同步收藏与观看历史")
+                        .font(.caption)
+                        .foregroundStyle(model.appearance.muted)
                 }
-
-                Button {
-                    showImport = true
-                } label: {
-                    Label("导入本人的登录态", systemImage: "key.horizontal")
-                }
-                .disabled(account.busy || account.localReadFailed)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if account.authenticated || account.hasCredentials {
-                    Button(role: .destructive) {
-                        showLogout = true
-                    } label: {
-                        Label("退出红果账号", systemImage: "rectangle.portrait.and.arrow.right")
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Button(role: .destructive) { showLogout = true } label: {
+                            Label("退出红果账号", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                        .buttonStyle(CompactSecondaryButtonStyle(stroke: Color.red, foreground: Color.red, cornerRadius: AppButtonRadius.large, fontWeight: .regular))
+                        .disabled(account.busy)
+                        .accessibilityIdentifier("settings.account.logout")
                     }
-                    .disabled(account.busy)
-                    .accessibilityIdentifier("settings.account.logout")
+                    .frame(maxWidth: .infinity)
                 }
-            } header: {
-                Text("账号管理")
-            } footer: {
-                Text("观看历史与收藏会在登录后自动合并展示。开启同步后，只上传此后的观看进度。账号凭据经加密保存在本机，退出不会删除未登录时的记录。")
             }
         }
-        .scrollContentBackground(.hidden)
-        .appBackground(model.appearance)
-        .tint(model.appearance.accent)
-        .navigationTitle("账号设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .secondaryPage()
-        .navigationDestination(isPresented: $openHistory) {
-            PlayHistoryView()
-        }
-        .navigationDestination(forItem: $accountSectionTarget) { route in
-            AccountView(initialSection: route.section)
-        }
-        .sheet(isPresented: $showImport) {
-            CookieImportSheet { cookie, source, device, install in
-                showImport = false
-                Task { await account.importCookie(cookie, source: source, deviceID: device, installID: install) }
-            }
+        .sheet(isPresented: $showLogin) {
+            AccountLoginSheet(model: model, onClose: { showLogin = false })
         }
         .alert("退出红果账号？", isPresented: $showLogout) {
             Button("退出", role: .destructive) { account.logout() }
@@ -798,22 +1850,6 @@ struct AccountSettingsView: View {
         } message: {
             Text("退出后将清理本机加密账号缓存并停止同步，未登录时的本地记录会继续保留。")
         }
-    }
-
-    private func quickStatButton(value: Int, label: String, emphasized: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Text("\(value)")
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(emphasized ? model.appearance.accent : model.appearance.ink)
-                Text(label)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
     }
 
     private static let syncDateFormatter: DateFormatter = {
@@ -832,7 +1868,6 @@ struct StorageSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var updates = UpdateService.shared
     @State private var snapshot = CacheSnapshot()
-    @State private var confirmClearStats = false
     @State private var loading = true
     @State private var clearing = false
     @State private var feedback: String?
@@ -843,14 +1878,14 @@ struct StorageSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: "缓存概览") {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("当前缓存占用")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(model.appearance.muted)
                             Text(loading ? "计算中…" : CacheStorage.formatBytes(snapshot.totalBytes))
                                 .font(.system(size: 30, weight: .bold, design: .rounded))
                                 .monospacedDigit()
@@ -859,18 +1894,15 @@ struct StorageSettingsView: View {
                         Spacer()
                         Text(snapshot.totalBytes > 0 ? "均可安全清理" : "空间整洁")
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                            .foregroundStyle(model.appearance.muted)
                     }
 
                     StorageBreakdownBar(snapshot: snapshot, mediaTint: model.appearance.accent)
 
                     HStack(spacing: 14) {
                         CacheLegendDot(label: "视频", size: CacheStorage.formatBytes(snapshot.mediaBytes), color: model.appearance.accent)
-                        CacheLegendDot(label: "图片", size: CacheStorage.formatBytes(snapshot.imageBytes), color: .blue)
-                        CacheLegendDot(label: "安装包", size: CacheStorage.formatBytes(snapshot.updatesBytes), color: .green)
+                        CacheLegendDot(label: "图片", size: CacheStorage.formatBytes(snapshot.imageBytes), color: model.appearance.accent.opacity(0.55))
+                        CacheLegendDot(label: "安装包", size: CacheStorage.formatBytes(snapshot.updatesBytes), color: model.appearance.muted)
                     }
 
                     let canClearAll = !loading && !clearing && snapshot.totalBytes > 0
@@ -879,26 +1911,22 @@ struct StorageSettingsView: View {
                     } label: {
                         HStack(spacing: 6) {
                             if clearing {
-                                ProgressView()
-                                    .controlSize(.small)
+                                ProgressView().controlSize(.small)
                             } else {
                                 Image(systemName: "trash")
                             }
                             Text(clearAllLabel(canClearAll: canClearAll))
-                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(model.appearance.accent)
+                    .buttonStyle(CompactActionButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent))
                     .disabled(!canClearAll)
                     .accessibilityIdentifier("storage.clearAll")
 
                     if let feedback {
                         Label(feedback, systemImage: "checkmark.shield.fill")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(model.appearance.accent)
                             .accessibilityIdentifier("storage.feedback")
                     }
                     if let errorMessage {
@@ -907,12 +1935,10 @@ struct StorageSettingsView: View {
                             .foregroundStyle(.red)
                     }
                 }
-                .padding(.vertical, 6)
-            } header: {
-                Text("缓存概览")
+                .padding(.vertical, 2)
             }
 
-            Section {
+            SettingsCard(title: "分类清理", footer: "清理缓存仅删除临时播放、图片与安装包文件，不会移除登录状态、收藏与观看记录。") {
                 CacheCategoryRow(
                     title: "视频播放缓存",
                     subtitle: "剧集分段缓冲与预加载文件",
@@ -928,7 +1954,7 @@ struct StorageSettingsView: View {
                     title: "封面图片缓存",
                     subtitle: "首页、榜单与收藏剧集封面",
                     bytes: snapshot.imageBytes,
-                    dotColor: .blue,
+                    dotColor: model.appearance.accent.opacity(0.55),
                     enabled: !loading && !clearing && snapshot.imageBytes > 0,
                     identifier: "storage.clearImage"
                 ) {
@@ -937,50 +1963,15 @@ struct StorageSettingsView: View {
 
                 CacheCategoryRow(
                     title: "更新安装包",
-                    subtitle: isDownloadingUpdate ? "正在下载更新包，暂不可清理" : "已下载待导出或残留的 IPA",
+                    subtitle: isDownloadingUpdate ? "正在下载更新包，暂不可清理" : "已下载待导出或残留的更新包",
                     bytes: snapshot.updatesBytes,
-                    dotColor: .green,
+                    dotColor: model.appearance.muted,
                     enabled: !loading && !clearing && !isDownloadingUpdate && snapshot.updatesBytes > 0,
                     identifier: "storage.clearUpdates"
                 ) {
                     clearSingle(.updates, label: "更新安装包")
                 }
-            } header: {
-                Text("分类清理")
-            } footer: {
-                Text("清理缓存仅删除临时播放、图片与安装包文件，不会移除登录状态、收藏与观看记录。")
             }
-
-            Section("观看统计") {
-                WatchStatsReader { stats, _ in
-                    let empty = stats.totalMillis == 0
-                    Button(role: .destructive) {
-                        confirmClearStats = true
-                    } label: {
-                        HStack {
-                            Label("清空观看统计", systemImage: "calendar")
-                            if empty {
-                                Spacer()
-                                Text("暂无记录").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .disabled(empty)
-                    .accessibilityIdentifier("storage.clearWatchStats")
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .appBackground(model.appearance)
-        .tint(model.appearance.accent)
-        .navigationTitle("存储设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .secondaryPage()
-        .alert("清空观看统计？", isPresented: $confirmClearStats) {
-            Button("取消", role: .cancel) {}
-            Button("确认清空", role: .destructive) { WatchTimeTracker.shared.clear() }
-        } message: {
-            Text("将永久删除本机所有观看时长和热力图数据。观看历史和续播进度会保留。")
         }
         .task { await measure() }
     }
@@ -1044,6 +2035,7 @@ struct StorageSettingsView: View {
 }
 
 private struct StorageBreakdownBar: View {
+    @EnvironmentObject private var model: AppModel
     let snapshot: CacheSnapshot
     let mediaTint: Color
 
@@ -1054,7 +2046,7 @@ private struct StorageBreakdownBar: View {
             let gap: CGFloat = segments.count > 1 ? 2 : 0
             let available = max(0, width - gap * CGFloat(max(0, segments.count - 1)))
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.16))
+                Capsule().fill(model.appearance.fill)
                 if !segments.isEmpty {
                     let weights = normalizedWeights(for: segments)
                     HStack(spacing: gap) {
@@ -1075,8 +2067,8 @@ private struct StorageBreakdownBar: View {
     private var activeSegments: [(bytes: Int64, color: Color)] {
         var result: [(Int64, Color)] = []
         if snapshot.mediaBytes > 0 { result.append((snapshot.mediaBytes, mediaTint)) }
-        if snapshot.imageBytes > 0 { result.append((snapshot.imageBytes, .blue)) }
-        if snapshot.updatesBytes > 0 { result.append((snapshot.updatesBytes, .green)) }
+        if snapshot.imageBytes > 0 { result.append((snapshot.imageBytes, mediaTint.opacity(0.55))) }
+        if snapshot.updatesBytes > 0 { result.append((snapshot.updatesBytes, mediaTint.opacity(0.28))) }
         return result
     }
 
@@ -1089,6 +2081,7 @@ private struct StorageBreakdownBar: View {
 }
 
 private struct CacheLegendDot: View {
+    @EnvironmentObject private var model: AppModel
     let label: String
     let size: String
     let color: Color
@@ -1098,7 +2091,7 @@ private struct CacheLegendDot: View {
             Circle().fill(color).frame(width: 7, height: 7)
             Text("\(label) \(size)")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(model.appearance.muted)
                 .monospacedDigit()
                 .lineLimit(1)
         }
@@ -1106,6 +2099,7 @@ private struct CacheLegendDot: View {
 }
 
 private struct CacheCategoryRow: View {
+    @EnvironmentObject private var model: AppModel
     let title: String
     let subtitle: String
     let bytes: Int64
@@ -1127,12 +2121,12 @@ private struct CacheCategoryRow: View {
                         .font(.subheadline.weight(.semibold))
                     Text(CacheStorage.formatBytes(bytes))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(model.appearance.muted)
                         .monospacedDigit()
                 }
                 Text(subtitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(model.appearance.muted)
                     .lineLimit(1)
             }
 
@@ -1140,8 +2134,7 @@ private struct CacheCategoryRow: View {
 
             Button(bytes > 0 ? "清理" : "已清", action: onClear)
                 .font(.caption.weight(.semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(CompactSecondaryButtonStyle(stroke: model.appearance.accent, foreground: model.appearance.accent))
                 .disabled(!enabled)
                 .accessibilityIdentifier(identifier)
         }

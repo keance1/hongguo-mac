@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+#if targetEnvironment(macCatalyst)
+import ObjectiveC
+#endif
 
 enum SpeedPopupStyle: String, CaseIterable {
-    case glass, ruler, side
+    case glass, ruler
 
     var title: String {
         switch self {
-        case .glass: return "悬浮玻璃卡"
-        case .ruler: return "滚动刻度尺"
-        case .side: return "单手竖滑"
+        case .glass: return "传统滑块"
+        case .ruler: return "滚动刻度"
+        }
+    }
+
+    /// 倍速浮窗内切换按钮使用更短的标签。
+    var switchTitle: String {
+        switch self {
+        case .glass: return "传统"
+        case .ruler: return "刻度"
         }
     }
 
@@ -16,15 +26,13 @@ enum SpeedPopupStyle: String, CaseIterable {
         switch self {
         case .glass: return "slider.horizontal.3"
         case .ruler: return "ruler"
-        case .side: return "arrow.up.and.down"
         }
     }
 
     var hint: String {
         switch self {
-        case .glass: return "在悬浮卡片上左右拖动滑块"
+        case .glass: return "在传统滑块上左右拖动调节倍速"
         case .ruler: return "左右滚动刻度，精细调整倍速"
-        case .side: return "在屏幕右侧上滑加速、下滑减速"
         }
     }
 }
@@ -32,16 +40,18 @@ enum SpeedPopupStyle: String, CaseIterable {
 /// A material overlay keeps the video playing on the same AVPlayerLayer in both orientations.
 struct PlaybackSpeedPopup: View {
     @Binding var isPresented: Bool
-    let style: SpeedPopupStyle
+    @Binding var style: SpeedPopupStyle
     let speed: Float
+    var accent: Color = Color(hex: 0xB46855)
     let preview: (Float) -> Void
     let cancelPreview: () -> Void
     let commit: (Float) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var model: AppModel
+    @State private var wheelSpeed = SpeedWheelBox()
 
     private var transition: AnyTransition {
         if reduceMotion { return .opacity }
-        if style == .ruler { return .move(edge: .bottom).combined(with: .opacity) }
         return .scale(scale: 0.84, anchor: .bottomTrailing)
             .combined(with: .offset(y: 12)).combined(with: .opacity)
     }
@@ -63,18 +73,39 @@ struct PlaybackSpeedPopup: View {
         }
         .allowsHitTesting(isPresented)
         .accessibilityHidden(!isPresented)
+        .onChange(of: speed) { wheelSpeed.value = $0 }
+        .onChange(of: isPresented) { shown in
+            if shown { startWheel() } else { stopWheel() }
+        }
+        .onAppear { if isPresented { startWheel() } }
+        .onDisappear { stopWheel() }
+    }
+
+    private func startWheel() {
+        wheelSpeed.value = speed
+        #if targetEnvironment(macCatalyst)
+        SpeedWheelMonitor.shared.start { direction in
+            let next = clamped(wheelSpeed.value + Float(direction) * PlaybackSpeed.step)
+            guard next != wheelSpeed.value else { return }
+            wheelSpeed.value = next
+            commit(next)
+        }
+        #endif
+    }
+
+    private func stopWheel() {
+        #if targetEnvironment(macCatalyst)
+        SpeedWheelMonitor.shared.stop()
+        #endif
+    }
+
+    private func clamped(_ raw: Float) -> Float {
+        PlaybackSpeed.normalize(min(PlaybackSpeed.range.upperBound, max(PlaybackSpeed.range.lowerBound, raw)))
     }
 
     private var backdrop: some View {
         Button(action: dismiss) {
             Color.clear
-                .mask {
-                    if style == .side {
-                        LinearGradient(colors: [.clear, .black, .black], startPoint: .leading, endPoint: .trailing)
-                    } else {
-                        Color.black
-                    }
-                }
                 .contentShape(Rectangle())
         }
         .ignoresSafeArea()
@@ -84,37 +115,24 @@ struct PlaybackSpeedPopup: View {
     }
 
     private func panel(in size: CGSize) -> some View {
-        let ruler = style == .ruler
-        let side = style == .side
-        let centerSide = side && size.height < 390
-        let width: CGFloat = ruler ? 460 : (side ? 168 : 372)
-        let alignment: Alignment = ruler ? .bottom : (centerSide ? .trailing : .bottomTrailing)
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        let colors: [Color]
-        switch style {
-        case .glass: colors = [Color(hex: 0x543830).opacity(0.88), Color(hex: 0x211A20).opacity(0.94)]
-        case .ruler: colors = [Color(hex: 0xFFF8EE), Color(hex: 0xFFFDFB)]
-        case .side: colors = [Color(hex: 0x2D2A33).opacity(0.94), Color(hex: 0x161619).opacity(0.96)]
-        }
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return PlaybackSpeedControls(
-            speed: speed, accent: Color(hex: ruler ? 0xC13B22 : 0xFF966D), identifier: "player.speed",
+            speed: speed, accent: accent, identifier: "player.speed",
             style: style, availableHeight: size.height, preview: preview, cancelPreview: cancelPreview,
-            commit: commit, dismiss: dismiss
+            commit: commit, dismiss: dismiss, styleSwitch: { style = $0 }
         )
-        .frame(width: min(max(size.width - 24, 0), width))
+        .frame(width: min(max(size.width - 24, 0), 340))
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(ruler ? Color(hex: 0x271F1D) : Color.white)
-        .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: shape)
-        .overlay(shape.strokeBorder(.white.opacity(ruler ? 0.7 : 0.15), lineWidth: 1).allowsHitTesting(false))
+        .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
+        .background(model.appearance.sidebar)
+        .clipShape(shape)
         .compositingGroup()
-        .shadow(color: .black.opacity(0.70), radius: 2, x: 0, y: 1)
-        .shadow(color: .black.opacity(0.55), radius: 14, x: 0, y: 7)
-        .shadow(color: .black.opacity(0.40), radius: 34, x: 0, y: 17)
+        .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 4)
         .contentShape(shape)
         .accessibilityAction(.escape, dismiss)
         .padding(.horizontal, 12)
-        .padding(.bottom, ruler || centerSide ? 0 : min(64, max(8, size.height - (side ? 348 : 236))))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        .padding(.bottom, min(64, max(8, size.height - 236)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     }
 
     private func dismiss() {
@@ -122,6 +140,73 @@ struct PlaybackSpeedPopup: View {
         isPresented = false
     }
 }
+
+/// 鼠标滚轮/触控板滚动调速：鼠标滚轮一格 0.01×，触控板按位移累计。
+@MainActor
+final class SpeedWheelBox {
+    var value: Float = 1
+}
+
+#if targetEnvironment(macCatalyst)
+/// AppKit 的 NSEvent 在 Catalyst 不可直接引用，通过运行时安装本地滚轮监听。
+@MainActor
+final class SpeedWheelMonitor {
+    static let shared = SpeedWheelMonitor()
+    private var token: AnyObject?
+    private var onStep: ((Int) -> Void)?
+    private var preciseRemainder: CGFloat = 0
+
+    func start(onStep: @escaping (Int) -> Void) {
+        self.onStep = onStep
+        preciseRemainder = 0
+        guard token == nil, let cls = NSClassFromString("NSEvent") else { return }
+        let sel = NSSelectorFromString("addLocalMonitorForEventsMatchingMask:handler:")
+        guard let imp = class_getMethodImplementation(object_getClass(cls), sel) else { return }
+        typealias AddFn = @convention(c) (AnyObject, Selector, UInt, AnyObject) -> AnyObject?
+        let block: @convention(block) (AnyObject) -> AnyObject? = { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) }
+            return nil
+        }
+        token = unsafeBitCast(imp, to: AddFn.self)(cls as AnyObject, sel, UInt(1 << 22), unsafeBitCast(block, to: AnyObject.self))
+    }
+
+    func stop() {
+        onStep = nil
+        guard let token else { return }
+        self.token = nil
+        guard let cls = NSClassFromString("NSEvent") else { return }
+        let sel = NSSelectorFromString("removeMonitor:")
+        typealias RemoveFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        guard let imp = class_getMethodImplementation(object_getClass(cls), sel) else { return }
+        unsafeBitCast(imp, to: RemoveFn.self)(cls as AnyObject, sel, token)
+    }
+
+    private func handle(_ event: AnyObject) {
+        guard let cls = object_getClass(event) else { return }
+        typealias DoubleFn = @convention(c) (AnyObject, Selector) -> Double
+        typealias BoolFn = @convention(c) (AnyObject, Selector) -> Bool
+        let preciseSel = NSSelectorFromString("hasPreciseScrollingDeltas")
+        let deltaSel = NSSelectorFromString("scrollingDeltaY")
+        guard let preciseIMP = class_getMethodImplementation(cls, preciseSel),
+              let deltaIMP = class_getMethodImplementation(cls, deltaSel) else { return }
+        let precise = unsafeBitCast(preciseIMP, to: BoolFn.self)(event, preciseSel)
+        let delta = unsafeBitCast(deltaIMP, to: DoubleFn.self)(event, deltaSel)
+        guard delta != 0 else { return }
+        if precise {
+            preciseRemainder += CGFloat(delta)
+            let threshold: CGFloat = 12
+            while abs(preciseRemainder) >= threshold {
+                let direction = preciseRemainder > 0 ? 1 : -1
+                preciseRemainder -= CGFloat(direction) * threshold
+                onStep?(direction)
+            }
+        } else {
+            // 普通鼠标滚轮：每个离散滚动事件就是一格。
+            onStep?(delta > 0 ? 1 : -1)
+        }
+    }
+}
+#endif
 
 /// The gesture owns its draft. Its automatic reset also restores the saved speed after an interrupted drag.
 struct PlaybackSpeedControls: View {
@@ -135,20 +220,19 @@ struct PlaybackSpeedControls: View {
     var cancelPreview: (() -> Void)?
     let commit: (Float) -> Void
     var dismiss: (() -> Void)?
+    var styleSwitch: ((SpeedPopupStyle) -> Void)?
 
     @GestureState private var draft: Float?
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var model: AppModel
 
     private var current: Float { draft ?? speed }
     private var fraction: CGFloat {
         CGFloat((current - PlaybackSpeed.range.lowerBound) / (PlaybackSpeed.range.upperBound - PlaybackSpeed.range.lowerBound))
     }
     private var ink: Color {
-        switch style {
-        case .ruler: return Color(hex: 0x271F1D)
-        case .glass, .side: return .white
-        case nil: return .primary
-        }
+        let base: Color = style == nil ? Color.primary : PlayerPanelSkin.ink(dark: model.isDark)
+        return base
     }
 
     var body: some View {
@@ -156,7 +240,6 @@ struct PlaybackSpeedControls: View {
             switch style {
             case .glass: glassCard
             case .ruler: rulerCard
-            case .side: sideCard
             case nil: inlineControls
             }
         }
@@ -170,23 +253,9 @@ struct PlaybackSpeedControls: View {
     }
 
     private var glassCard: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "speedometer").foregroundStyle(accent)
-                        Text(title).foregroundStyle(.white.opacity(0.86))
-                    }.font(.system(size: 13, weight: .medium))
-                    readout(size: 36, color: .white)
-                }
-                Spacer(minLength: 6)
-                HStack(spacing: 0) {
-                    stepButton(increase: false)
-                    Rectangle().fill(.white.opacity(0.17)).frame(width: 1, height: 18)
-                    stepButton(increase: true)
-                }
-                .background(.white.opacity(0.10), in: Capsule())
-            }
+        VStack(spacing: 10) {
+            cardHeader(to: .ruler)
+            stepRow
             track(height: 44)
             HStack(spacing: 0) {
                 ForEach(1...6, id: \.self) { index in
@@ -195,64 +264,74 @@ struct PlaybackSpeedControls: View {
                 }
             }
             .font(.system(size: 11).monospacedDigit())
-            .foregroundStyle(.white.opacity(0.72))
+            .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.72))
+            .frame(height: 14)
+            .padding(.horizontal, 16)
             .accessibilityHidden(true)
-            presets.padding(.top, 12)
+            presets.padding(.top, 2)
         }
-        .padding(16)
-    }
-
-    private var rulerCard: some View {
-        VStack(spacing: 4) {
-            HStack {
-                Text(title).font(.headline)
-                Spacer()
-                Button("完成") { dismiss?() }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityIdentifier("\(identifier).done")
-            }
-            .padding(.horizontal, 18)
-            HStack(spacing: 6) {
-                stepButton(increase: false, showAmount: true)
-                Spacer(minLength: 0)
-                readout(size: 40, color: ink)
-                Spacer(minLength: 0)
-                stepButton(increase: true, showAmount: true)
-            }
-            .padding(.horizontal, 18)
-            track(height: 72)
-            presets.padding(.horizontal, 18).padding(.top, 6)
-        }
-        .padding(.top, 4)
+        .padding(.top, 14)
         .padding(.bottom, 16)
     }
 
-    private var sideCard: some View {
-        let height = min(264, max(194, availableHeight - 72))
-        return VStack(spacing: 12) {
-            HStack {
-                Text(title).font(.system(size: 12, weight: .medium))
-                Spacer(minLength: 4)
-                readout(size: 21, color: accent)
-            }
-            HStack(spacing: 12) {
-                VStack(spacing: 6) {
-                    ForEach(PlaybackSpeed.presets.reversed(), id: \.self) { value in
-                        preset(value).frame(maxHeight: .infinity)
-                    }
-                }
-                VStack(spacing: 6) {
-                    stepButton(increase: true)
-                    track(height: height - 100)
-                    stepButton(increase: false)
-                }
-                .frame(width: 44)
-            }
-            .frame(height: height)
+    private var rulerCard: some View {
+        VStack(spacing: 10) {
+            cardHeader(to: .glass)
+            stepRow
+            track(height: 68)
+            presets.padding(.top, 2)
         }
-        .padding(14)
+        .padding(.top, 14)
+        .padding(.bottom, 16)
+    }
+
+    private func cardHeader(to target: SpeedPopupStyle) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "speedometer")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(accent)
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.92))
+            Spacer(minLength: 6)
+            styleSwitchButton(to: target)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private var stepRow: some View {
+        HStack(spacing: 6) {
+            stepButton(increase: false, showAmount: true)
+            Spacer(minLength: 0)
+            readout(size: 38, color: ink)
+            Spacer(minLength: 0)
+            stepButton(increase: true, showAmount: true)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private func styleSwitchButton(to target: SpeedPopupStyle) -> some View {
+        if let styleSwitch {
+            let shape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+            Button {
+                styleSwitch(target)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: target.symbol)
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(target.switchTitle)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(model.appearance.onAccent)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(accent, in: shape)
+                .contentShape(shape)
+            }
+            .accessibilityLabel(target.switchTitle)
+            .accessibilityIdentifier("\(identifier).style.\(target.rawValue)")
+        }
     }
 
     private var inlineControls: some View {
@@ -290,10 +369,13 @@ struct PlaybackSpeedControls: View {
                     Image(systemName: increase ? "plus" : "minus").font(.system(size: 17, weight: .medium))
                 }
             }
-            .foregroundStyle(ink.opacity(enabled ? 1 : 0.3))
-            .frame(width: showAmount ? 56 : (style == .side ? 44 : 50), height: 44)
-            .background(ink.opacity(style == .glass ? 0 : 0.08), in: Capsule())
-            .contentShape(Rectangle())
+            .foregroundStyle(enabled ? accent : PlayerPanelSkin.muted(dark: model.isDark))
+            .frame(width: showAmount ? 58 : 50)
+            .padding(.vertical, 10)
+            .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                .stroke(enabled ? accent : PlayerPanelSkin.muted(dark: model.isDark), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
         }
         .disabled(!enabled || draft != nil)
         .accessibilityLabel(increase ? "提高 0.01 倍" : "降低 0.01 倍")
@@ -306,25 +388,29 @@ struct PlaybackSpeedControls: View {
                 preset(value)
             }
         }
-        .frame(height: 44)
+        .padding(.horizontal, style == nil ? 0 : 16)
+        .frame(height: 38)
     }
 
     private func preset(_ value: Float) -> some View {
-        let selected = current == value
-        let selectedInk: Color = style == .ruler ? .white : Color(hex: 0x2B1C17)
-        let shape = RoundedRectangle(cornerRadius: style == .ruler ? 22 : 12, style: .continuous)
+        presetChip(value, selected: current == value)
+    }
+
+    private func presetChip(_ value: Float, selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+        let isPopup = style != nil
         return Button {
             commit(value)
             dismiss?()
         } label: {
             Text(PlaybackSpeed.label(value))
-                .font(.system(size: style == .side ? 15 : 13, weight: .semibold).monospacedDigit())
+                .font(.system(size: 13, weight: selected ? .semibold : .medium).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .foregroundStyle(selected ? (style == nil ? accent : selectedInk) : ink.opacity(0.9))
+                .foregroundStyle(selected ? model.appearance.onAccent : accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(selected ? accent.opacity(style == nil ? 0.15 : 1) : ink.opacity(0.08), in: shape)
-                .overlay(shape.strokeBorder(selected && style == nil ? accent : .clear))
+                .background(selected ? accent : (isPopup ? Color.clear : model.appearance.soft), in: shape)
+                .overlay(shape.stroke(isPopup && !selected ? accent : Color.clear, lineWidth: 1))
                 .contentShape(shape)
         }
         .disabled(draft != nil)
@@ -344,16 +430,17 @@ struct PlaybackSpeedControls: View {
         GeometryReader { geometry in
             let size = geometry.size
             Group {
-                switch style {
-                case .ruler: SpeedRuler(value: current, accent: accent)
-                case .side: verticalBar(size: size)
-                default: horizontalBar(size: size)
+                if style == .ruler {
+                    SpeedRuler(value: current, accent: accent, inkColor: PlayerPanelSkin.ink(dark: model.isDark), dark: model.isDark)
+                } else {
+                    horizontalBar(size: size)
                 }
             }
             .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
             .gesture(adjustmentGesture(in: size))
         }
+        .padding(.horizontal, 16)
         .frame(height: height)
         .accessibilityElement()
         .accessibilityIdentifier("\(identifier).slider")
@@ -384,16 +471,12 @@ struct PlaybackSpeedControls: View {
 
     private func rate(at gesture: DragGesture.Value, size: CGSize) -> Float? {
         let position: CGFloat
-        switch style {
-        case .ruler:
+        if style == .ruler {
             let delta = gesture.translation
             if abs(delta.height) > 6 && abs(delta.height) > abs(delta.width) { return nil }
             return rulerRate(offset: -delta.width)
-        case .side:
-            position = 1 - gesture.location.y / max(1, size.height)
-        default:
-            position = (gesture.location.x - 12) / max(1, size.width - 24)
         }
+        position = (gesture.location.x - 12) / max(1, size.width - 24)
         let range = PlaybackSpeed.range
         return clamp(range.lowerBound + Float(position) * (range.upperBound - range.lowerBound))
     }
@@ -401,32 +484,14 @@ struct PlaybackSpeedControls: View {
     private func horizontalBar(size: CGSize) -> some View {
         let length = max(0, size.width - 24)
         return ZStack(alignment: .leading) {
-            Capsule().fill(ink.opacity(0.18)).frame(width: length, height: 5)
+            Capsule().fill(style == nil ? PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.18) : PlayerPanelSkin.control(accent, dark: model.isDark)).frame(width: length, height: 5)
             Capsule().fill(accent).frame(width: fraction * length, height: 5)
-            Circle().fill(style == .glass ? Color.white : accent)
+            Circle().fill(Color.white)
                 .frame(width: 19, height: 19)
-                .background(Circle().fill(accent.opacity(0.20)).padding(-4))
+                .background(Circle().fill(accent.blended(with: PlayerPanelSkin.background(dark: model.isDark), ratio: 0.20)).padding(-4))
                 .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
                 .offset(x: fraction * length - 9.5)
         }
-    }
-
-    private func verticalBar(size: CGSize) -> some View {
-        ZStack(alignment: .bottom) {
-            ink.opacity(0.10)
-            accent.frame(height: fraction * size.height)
-            if fraction < 0.8 {
-                Text("3×").foregroundStyle(ink).padding(.top, 9)
-                    .frame(maxHeight: .infinity, alignment: .top)
-            }
-            if fraction > 0.2 {
-                Text("0.5×").foregroundStyle(Color(hex: 0x2B1C17)).padding(.bottom, 9)
-            }
-            Capsule().fill(.white).frame(width: 24, height: 4)
-                .offset(y: -min(max(4, size.height * fraction - 2), size.height - 8))
-        }
-        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -435,6 +500,8 @@ private struct SpeedRuler: View {
     static let spacing: CGFloat = 2.6
     let value: Float
     let accent: Color
+    let inkColor: Color
+    let dark: Bool
 
     var body: some View {
         Canvas { context, size in
@@ -449,11 +516,11 @@ private struct SpeedRuler: View {
                 var mark = Path()
                 mark.move(to: CGPoint(x: x, y: 47 - height))
                 mark.addLine(to: CGPoint(x: x, y: 47))
-                context.stroke(mark, with: .color(Color(hex: 0x412F29).opacity(alpha)), lineWidth: major ? 2 : 1.5)
+                context.stroke(mark, with: .color(inkColor.blended(with: PlayerPanelSkin.background(dark: dark), ratio: alpha)), lineWidth: major ? 2 : 1.5)
                 if major {
                     let label = Text(PlaybackSpeed.label(Float(tick) / 100))
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(Color(hex: 0x6A5B55))
+                        .foregroundColor(inkColor.blended(with: PlayerPanelSkin.background(dark: dark), ratio: 0.62))
                     context.draw(label, at: CGPoint(x: x, y: 61))
                 }
             }

@@ -33,6 +33,20 @@ final class UpdateService: ObservableObject {
     private var operation: Task<Void, Never>?
     private var generation = UUID()
     static var cacheDirectory: URL { CacheStorage.defaultUpdatesDirectory }
+    private static var downloadingMessage: String {
+        #if targetEnvironment(macCatalyst)
+        return "正在下载并校验更新包…"
+        #else
+        return "正在下载并校验 IPA…"
+        #endif
+    }
+    private static var verifiedMessage: String {
+        #if targetEnvironment(macCatalyst)
+        return "安装包大小和 SHA-256 校验通过。可在更新页导出安装包。"
+        #else
+        return "安装包大小和 SHA-256 校验通过。请导出到全能签，使用你自己的签名后安装。"
+        #endif
+    }
     private let directory: URL
     let currentVersion: String
     let currentBuild: Int
@@ -190,7 +204,7 @@ final class UpdateService: ObservableObject {
     func download() {
         guard canDownload, let manifest else { return }
         discardFile()
-        phase = .downloading; message = "正在下载并校验 IPA…"; progress = 0; receivedBytes = 0
+        phase = .downloading; message = Self.downloadingMessage; progress = 0; receivedBytes = 0
         let ticket = UUID(); generation = ticket
         let routes = route.candidates
         operation = Task { [weak self] in
@@ -218,7 +232,7 @@ final class UpdateService: ObservableObject {
                     do { try FileManager.default.moveItem(at: file, to: readable) }
                     catch { try? FileManager.default.removeItem(at: file); throw UpdateError.storage }
                     self.verifiedFile = readable; self.usedRoute = line; self.progress = 1; self.phase = .ready
-                    self.message = "安装包大小和 SHA-256 校验通过。请导出到全能签，使用你自己的签名后安装。"
+                    self.message = Self.verifiedMessage
                     self.operation = nil; return
                 } catch is CancellationError { try? FileManager.default.removeItem(at: destination); return }
                 catch { try? FileManager.default.removeItem(at: destination); failure = error }

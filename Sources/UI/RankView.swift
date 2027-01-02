@@ -17,7 +17,6 @@ struct RankView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var board: RankBoard? = .all
     @State private var actorBoard = ActorBoard.drama
-    @Namespace private var boardNamespace
 
     private var activeSelection: RankTabSelection {
         if let board { return .drama(board) }
@@ -30,10 +29,10 @@ struct RankView: View {
                 VStack(spacing: 2) {
                     Text("红果热播榜单")
                         .font(.system(size: 17, weight: .black))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(EditorialPalette.heroInk(model.appearance))
                     Text("每日实时更新 · 发现当下最火")
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(EditorialPalette.heroSubtleInk(model.appearance))
                 }
             } bottom: {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -75,29 +74,16 @@ struct RankView: View {
 
     private func boardPill(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
         let theme = model.appearance
-        let inactiveInk = theme.dark ? theme.ink.opacity(0.8) : Color.white.opacity(0.92)
+        let shape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
         return Button(action: action) {
             Text(label)
-                .font(.system(size: 13, weight: selected ? .bold : .medium))
-                .foregroundStyle(selected ? EditorialPalette.heroSelectionInk(theme) : inactiveInk)
+                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? theme.onAccent : theme.accent)
                 .lineLimit(1)
                 .padding(.horizontal, 15)
                 .frame(minHeight: 34)
-                .background {
-                    if selected {
-                        Capsule()
-                            .fill(EditorialPalette.heroSelection(theme))
-                            .overlay {
-                                if theme.dark {
-                                    Capsule().strokeBorder(EditorialPalette.accentBorder(theme))
-                                }
-                            }
-                            .matchedGeometryEffect(id: "rankBoardPill", in: boardNamespace)
-                    } else {
-                        Capsule()
-                            .fill(EditorialPalette.heroControl(theme))
-                    }
-                }
+                .background(selected ? theme.accent : theme.soft, in: shape)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -154,7 +140,7 @@ private struct DramaRankList: View {
             ForEach(ordered) { slot in
                 let entry = slot.value
                 let isFirst = slot.rank == 1
-                let medal = EditorialPalette.rankMedalColor(slot.rank, dark: model.appearance.dark)
+                let medal = EditorialPalette.rankMedalColor(slot.rank, theme: model.appearance)
                 NavigationLink { DetailView(drama: entry.drama) } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         PosterView(drama: entry.drama)
@@ -217,7 +203,7 @@ private struct DramaRankList: View {
 
     private func row(_ entry: RankEntry) -> some View {
         let medal = (1...3).contains(entry.rank)
-            ? EditorialPalette.rankMedalColor(entry.rank, dark: model.appearance.dark)
+            ? EditorialPalette.rankMedalColor(entry.rank, theme: model.appearance)
             : model.appearance.muted
         return HStack(alignment: .center, spacing: 12) {
             Text(entry.rank > 0 ? String(entry.rank) : "–")
@@ -372,7 +358,7 @@ private struct ActorRankEntries: View {
             ForEach(ordered) { slot in
                 let actor = slot.value
                 let isFirst = slot.rank == 1
-                let medal = EditorialPalette.rankMedalColor(slot.rank, dark: model.appearance.dark)
+                let medal = EditorialPalette.rankMedalColor(slot.rank, theme: model.appearance)
                 NavigationLink { SearchView(initialQuery: actor.name) } label: {
                     VStack(spacing: 6) {
                         Text("TOP \(slot.rank)")
@@ -392,7 +378,7 @@ private struct ActorRankEntries: View {
                             }
                         }
                         .frame(width: isFirst ? 56 : 46, height: isFirst ? 56 : 46)
-                        .background(model.appearance.soft, in: Circle())
+                        .background(model.appearance.fill, in: Circle())
                         .clipShape(Circle())
                         .overlay {
                             if isFirst { Circle().stroke(medal, lineWidth: 2) }
@@ -433,7 +419,7 @@ private struct ActorRankEntries: View {
 
     private func actorRow(_ actor: RankedActor) -> some View {
         let medal = (1...3).contains(actor.rank)
-            ? EditorialPalette.rankMedalColor(actor.rank, dark: model.appearance.dark)
+            ? EditorialPalette.rankMedalColor(actor.rank, theme: model.appearance)
             : model.appearance.muted
         return NavigationLink { SearchView(initialQuery: actor.name) } label: {
             HStack(spacing: 12) {
@@ -447,7 +433,7 @@ private struct ActorRankEntries: View {
                     else { Text(String(actor.name.prefix(1))).font(.headline).foregroundStyle(model.appearance.accent) }
                 }
                 .frame(width: 48, height: 48)
-                .background(model.appearance.soft, in: Circle())
+                .background(model.appearance.fill, in: Circle())
                 .clipShape(Circle())
 
                 VStack(alignment: .leading, spacing: 4) {

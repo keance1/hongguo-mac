@@ -35,11 +35,12 @@ struct WatchStatsSnapshot: Equatable, Sendable {
     }
 }
 
-func watchHeatmapDates(today: Date) -> [Date] {
+func watchHeatmapDates(today: Date, weeks: Int = 16) -> [Date] {
     let calendar = Calendar(identifier: .gregorian)
-    let offset = 15 * 7 + daysSinceMonday(today)
+    let weeks = max(1, weeks)
+    let offset = (weeks - 1) * 7 + daysSinceMonday(today)
     let start = calendar.startOfDay(for: today)
-    return (0..<112).map { index in
+    return (0..<(weeks * 7)).map { index in
         // Advancing by a calendar day keeps the grid aligned through DST transitions.
         calendar.startOfDay(for: calendar.date(byAdding: .day, value: index - offset, to: start)!)
     }
@@ -53,14 +54,73 @@ func watchHeatmapMonths(dates: [Date], today: Date) -> [(column: Int, month: Int
     }
 }
 
-func watchHeatLevel(_ millis: Int64) -> Int {
-    switch millis {
-    case ...0: return 0
-    case ..<600_000: return 1
-    case ..<1_800_000: return 2
-    case ..<3_600_000: return 3
-    default: return 4
+/// 热力图基线：取有观看记录日子的中位数；样本不足 3 天时返回 nil，由调用方退回固定分档。
+func watchHeatBaseline(_ values: [Int64]) -> Int64? {
+    let active = values.filter { $0 > 0 }.sorted()
+    guard active.count >= 3 else { return nil }
+    let mid = active.count / 2
+    return active.count % 2 == 1 ? active[mid] : active[mid - 1] + (active[mid] - active[mid - 1]) / 2
+}
+
+/// 0 表示未观看；否则返回主题色透明度（0.22...1.0）。基线为 0 时按 10/30/60 分钟固定兜底。
+func watchHeatIntensity(_ millis: Int64, baseline: Int64?) -> Double {
+    guard millis > 0 else { return 0 }
+    guard let baseline, baseline > 0 else {
+        switch millis {
+        case ..<600_000: return 0.24
+        case ..<1_800_000: return 0.46
+        case ..<3_600_000: return 0.72
+        default: return 1.0
+        }
     }
+    let ratio = Double(millis) / Double(baseline)
+    // 中位数约 0.74，达到 1.5 倍中位数即最深；低时段平滑变浅并保留可见度。
+    return min(1.0, 0.22 + 0.78 * min(1.0, ratio / 1.5))
+}
+
+/// 结合今日时长、中位数基线、连续天数与近 16 周活跃度生成一段感性小结。
+func watchReflection(snapshot: WatchStatsSnapshot, today: Date, dates: [Date]) -> String {
+    let todayMillis = snapshot.millis(on: today)
+    let baseline = watchHeatBaseline(dates.filter { $0 < today }.map { snapshot.millis(on: $0) })
+    let activeDays = dates.filter { $0 <= today && snapshot.millis(on: $0) > 0 }.count
+    let weekMillis = snapshot.weekMillis(today: today)
+    let streak = snapshot.streakDays(today: today)
+    let total = snapshot.totalMillis
+    var parts: [String] = []
+
+    if todayMillis == 0 {
+        parts.append(streak > 0
+            ? "今天还没开播，前面连续 \(streak) 天的节奏先留着，忙完再接着看。"
+            : "今天还没开播，留一点空白给生活，也挺好。")
+    } else if let baseline, baseline > 0 {
+        let ratio = Double(todayMillis) / Double(baseline)
+        if ratio >= 1.5 {
+            parts.append("今天看了 \(formatWatchDuration(todayMillis))，比平常的 \(formatWatchDuration(baseline)) 多出不少，像是把攒下的故事一次补了回来。")
+        } else if ratio >= 0.85 {
+            parts.append("今天看了 \(formatWatchDuration(todayMillis))，和平时差不多，是熟悉又安稳的一天。")
+        } else {
+            parts.append("今天看了 \(formatWatchDuration(todayMillis))，比平时收得早一些，留点余味也不错。")
+        }
+    } else {
+        parts.append("今天看了 \(formatWatchDuration(todayMillis))，短短一段，也是只属于自己的放松。")
+    }
+
+    if streak >= 7 {
+        parts.append("已经连续 \(streak) 天打开剧集，这份日常的小坚持很难得。")
+    } else if streak >= 3 {
+        parts.append("连续 \(streak) 天都有在看，节奏不急不缓。")
+    } else if weekMillis > 0 {
+        if let baseline, baseline > 0, Double(weekMillis) >= Double(baseline) * 7 * 1.2 {
+            parts.append("本周已经累计 \(formatWatchDuration(weekMillis))，比平常一周更投入。")
+        } else {
+            parts.append("本周累计 \(formatWatchDuration(weekMillis))，忙里偷闲的分量刚刚好。")
+        }
+    }
+
+    if activeDays >= 2 {
+        parts.append("近 16 周有 \(activeDays) 天在看剧，近 730 天累计 \(formatWatchDuration(total))，零碎的时光也拼成了属于你的故事。")
+    }
+    return parts.joined()
 }
 
 func formatWatchDuration(_ millis: Int64) -> String {

@@ -157,7 +157,7 @@ struct HomeView: View {
     @Namespace private var homeTabNamespace
     private var recentHistory: [LibraryEntry] { library.visibleHistory(owner: account.historyOwner, cloud: account.history) }
     private var gridDramas: [Drama] {
-        let featuredCount = model.theme == .warm ? 1 : model.theme == .cards ? min(5, max(0, loader.dramas.count - 1)) : 0
+        let featuredCount = model.appearance.style == .warm ? 1 : model.appearance.style == .cards ? min(5, max(0, loader.dramas.count - 1)) : 0
         return Array(loader.dramas.dropFirst(featuredCount))
     }
 
@@ -177,12 +177,12 @@ struct HomeView: View {
     }
 
     var body: some View {
-        Group {
-            if model.appearance == .immersive {
-                ImmersiveFeed(loader: loader, feed: $feed, pager: pagers[feed],
-                              load: { load(reset: $0) }, onViewed: { onGuessViewed($0) }).toolbar(.hidden, for: .navigationBar)
-            } else {
-                classicHome.appBackground(model.appearance).tabRoot(model.appearance)
+        ZStack {
+            Group {
+                if model.appearance == .immersive {
+                    immersiveSection
+                } else {
+                    classicHome.appBackground(model.appearance).tabRoot(model.appearance)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { homeViewport = $0 }
                     .onChange(of: lastVisible) { _ in prefetchClassic() }
                     .onChange(of: loader.isLoading) { if !$0 { prefetchClassic() } }
@@ -190,6 +190,10 @@ struct HomeView: View {
                     .modifier(HomeExposureEffect(pager: pagers[feed],
                         ids: loader.dramas.compactMap { visibleCards[$0.id] != nil ? $0.id : nil },
                         positions: visibleCards, cards: loader.dramas))
+                }
+            }
+            if model.playbackMode == .traditional, model.tabSelection.index == 0, let request = model.playback {
+                traditionalPlayer(request)
             }
         }
         .navigationTitle("")
@@ -203,6 +207,26 @@ struct HomeView: View {
         .onChange(of: account.historyOwner) { _ in model.recommendationPreloads.clear() }
         .onChange(of: account.guessOwner) { _ in accountDidChange() }
         .onChange(of: account.guessHistoryKey) { _ in accountDidChange() }
+        .onChange(of: model.playback?.id) { id in
+            // 退出传统模式播放后，偶发首页滚轮失效：重置窗口内滚动视图的 pan 手势。
+            guard id == nil else { return }
+            DispatchQueue.main.async { resetWindowScrollGestures() }
+        }
+    }
+
+    /// 重新启用所有 UIScrollView 的 pan 手势，恢复被残留手势吞掉的滚轮事件。
+    private func resetWindowScrollGestures() {
+        func reset(in view: UIView) {
+            if let scroll = view as? UIScrollView {
+                let pan = scroll.panGestureRecognizer
+                pan.isEnabled = false
+                pan.isEnabled = true
+            }
+            view.subviews.forEach { reset(in: $0) }
+        }
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            scene.windows.forEach { reset(in: $0) }
+        }
     }
 
     private func accountDidChange() {
@@ -212,16 +236,59 @@ struct HomeView: View {
     }
 
     private var refreshButton: some View {
-        Button { load(reset: true) } label: { HeaderIcon(symbol: "arrow.clockwise") }.buttonStyle(.plain).accessibilityLabel("刷新首页")
+        RefreshBoxButton(font: .system(size: 13.5, weight: .semibold), minHeight: 44) { load(reset: true) }
+            .accessibilityLabel("刷新首页")
+    }
+
+    private var isContentTab: Bool { model.tabSelection.index == 1 }
+
+    private var immersiveFeed: some View {
+        ImmersiveFeed(loader: loader, feed: $feed, pager: pagers[feed],
+                      load: { load(reset: $0) }, onViewed: { onGuessViewed($0) })
+            .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// 桌面端推荐页保留窗口外框：内容缩进为圆角卡片，不再铺满整个窗口。
+    @ViewBuilder private var immersiveSection: some View {
+        #if targetEnvironment(macCatalyst)
+        immersiveFeed
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(EditorialPalette.cardBorder(dark: model.appearance.dark), lineWidth: 1)
+            )
+            .padding(10)
+            .background(model.appearance.background.ignoresSafeArea())
+        #else
+        immersiveFeed
+        #endif
+    }
+
+    /// 传统模式：保留主窗口，在推荐页的播放区域直接播放剧集；圆角外框与沉浸推荐页一致。
+    @ViewBuilder private func traditionalPlayer(_ request: PlaybackRequest) -> some View {
+        PlayerScreen(request: request, model: model, embedded: true)
+            .id(request.id)
+            #if targetEnvironment(macCatalyst)
+            .background(Color.black)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(EditorialPalette.cardBorder(dark: model.appearance.dark), lineWidth: 1)
+            )
+            .padding(10)
+            .background(model.appearance.background.ignoresSafeArea())
+            #endif
     }
 
     private var classicHome: some View {
         CatalogColumns(spacing: 22) {
-            HStack(spacing: 10) {
-                Image("BrandLogo").resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) { Text("有个果").font(.title2.bold()).foregroundStyle(model.appearance.ink); Text("好故事，随时接着看").font(.caption).foregroundStyle(model.appearance.muted) }
-                Spacer()
-                refreshButton
+            if !isContentTab {
+                HStack(spacing: 10) {
+                    Image("HawthornLogo").resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) { Text("有个果 for macOS").font(.title2.bold()).foregroundStyle(model.appearance.ink); Text("为桌面提供更好体验").font(.caption).foregroundStyle(model.appearance.muted) }
+                    Spacer()
+                    refreshButton
+                }
             }
             SearchEntry()
             if let first = loader.dramas.first, model.appearance == .warm {
@@ -229,7 +296,10 @@ struct HomeView: View {
             }
             if !recentHistory.isEmpty { continueWatching }
         } results: {
-            feedSelector
+            HStack(spacing: 12) {
+                feedSelector
+                if isContentTab { refreshButton }
+            }
             if model.appearance == .cards && !loader.dramas.isEmpty {
                 ranking
             }
@@ -292,7 +362,7 @@ struct HomeView: View {
     private func featured(_ drama: Drama) -> some View {
         NavigationLink { DetailView(drama: drama) } label: {
             ZStack(alignment: .bottomLeading) {
-                AsyncImage(url: URL(string: drama.coverURL)) { image in image.resizable().scaledToFill() } placeholder: { model.appearance.soft }
+                AsyncImage(url: URL(string: drama.coverURL)) { image in image.resizable().scaledToFill() } placeholder: { model.appearance.fill }
                     .frame(height: 210).frame(maxWidth: .infinity).clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.86)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 7) {
@@ -301,7 +371,7 @@ struct HomeView: View {
                         SeriesScoreBadge(drama: drama)
                     }
                     Text(drama.title).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
-                    HStack { Text(drama.episodeCount > 0 ? "全 \(drama.episodeCount) 集" : "精彩短剧").font(.caption).foregroundStyle(.white.opacity(0.8)); Spacer(); Button { model.play(drama) } label: { Label("立即播放", systemImage: "play.fill").font(.caption.bold()).padding(.horizontal, 13).padding(.vertical, 10).background(.white, in: Capsule()).foregroundStyle(Color(hex: 0xA9341F)) }.buttonStyle(.plain) }
+                    HStack { Text(drama.episodeCount > 0 ? "全 \(drama.episodeCount) 集" : "精彩短剧").font(.caption).foregroundStyle(.white.opacity(0.8)); Spacer(); Button { model.play(drama) } label: { Label("立即播放", systemImage: "play.fill").font(.caption.bold()).padding(.horizontal, 13).padding(.vertical, 10).background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)).foregroundStyle(model.appearance.accent).overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous).stroke(model.appearance.accent, lineWidth: 1)) }.buttonStyle(.plain) }
                 }.padding(18)
             }.frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 20))
                 // The scaled poster extends past its crop. Keep taps on the channels below it.
@@ -312,16 +382,18 @@ struct HomeView: View {
     private var continueWatching: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack { SectionHeading(title: "继续观看", subtitle: account.historyOwner == nil ? "本机" : ""); NavigationLink("全部") { PlayHistoryView() }.font(.caption).foregroundStyle(model.appearance.muted) }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(Array(recentHistory.prefix(8))) { entry in
-                        Button { model.play(entry.drama, resume: entry) } label: {
-                            HStack(spacing: 11) {
-                                PosterView(drama: entry.drama, ratio: 0.8).frame(width: 57)
-                                VStack(alignment: .leading, spacing: 7) { Text(entry.drama.title).font(.subheadline.weight(.semibold)).foregroundStyle(model.appearance.ink).lineLimit(2); Text(entry.progressLabel ?? "").font(.caption).foregroundStyle(model.appearance.muted); Label(entry.seriesCompleted ? "重看末集" : "接着看", systemImage: "play.fill").font(.caption.weight(.semibold)).foregroundStyle(model.appearance.accent) }.frame(maxWidth: .infinity, alignment: .leading)
-                            }.padding(12).frame(width: 264).background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 16))
-                        }.buttonStyle(.plain)
-                    }
+            VStack(spacing: 10) {
+                ForEach(Array(recentHistory.prefix(8))) { entry in
+                    Button { model.play(entry.drama, resume: entry) } label: {
+                        HStack(spacing: 11) {
+                            PosterView(drama: entry.drama, ratio: 0.8).frame(width: 57)
+                            VStack(alignment: .leading, spacing: 7) { Text(entry.drama.title).font(.subheadline.weight(.semibold)).foregroundStyle(model.appearance.ink).lineLimit(2); Text(entry.progressLabel ?? "").font(.caption).foregroundStyle(model.appearance.muted); Label(entry.seriesCompleted ? "重看末集" : "接着看", systemImage: "play.fill").font(.caption.weight(.semibold)).foregroundStyle(model.appearance.accent) }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 16))
+                        .contentShape(RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain)
                 }
             }
         }
@@ -329,16 +401,8 @@ struct HomeView: View {
 
     private var ranking: some View {
         let topDramas = Array(loader.dramas.prefix(5))
-        return VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 6) {
-                Image(systemName: feed == .recommendation ? "sparkles" : "list.number")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(model.appearance.accent)
-                SectionHeading(title: feed == .recommendation ? "为你推荐" : feed.title, subtitle: feed == .recommendation ? "猜你喜欢" : "")
-            }
-            EditorialRankPosterStrip(dramas: topDramas, cardWidth: 104, showEpisodeBadge: true, identifierPrefix: "home.ranking",
-                                     homeViewport: homeViewport, onVisibility: visibilityChanged)
-        }
+        return EditorialRankPosterStrip(dramas: topDramas, cardWidth: 104, showEpisodeBadge: true, identifierPrefix: "home.ranking",
+                                        homeViewport: homeViewport, onVisibility: visibilityChanged)
     }
 
     private func startInitialGuessLoad() {
@@ -463,6 +527,7 @@ private struct ImmersiveFeed: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var current: String?
     @State private var isPaging = false
+    @State private var pagerLayoutKey = ""
     @GestureState private var dragging = false
     @State private var legacyDetail: Drama?
     @State private var discussion: PreviewDiscussion?
@@ -503,7 +568,7 @@ private struct ImmersiveFeed: View {
                     }
                 }
             }
-            .ignoresSafeArea(.container)
+            .modifier(FeedContainerSafeArea())
             .frame(width: outer.size.width, height: outer.size.height)
             .overlay(alignment: .topLeading) {
                 if discussion != nil {
@@ -571,11 +636,32 @@ private struct ImmersiveFeed: View {
         .onChange(of: feed) { _ in closeComments(); preview.resetFeed(); model.recommendationPreloads.clear() }
         .onChange(of: account.historyOwner) { _ in closeComments(); preview.resetFeed(); syncPreview() }
         .onChange(of: model.playbackQuality) { _ in preview.resetFeed(); syncPreview() }
-        .onAppear { visible = true; model.feedOnScreen = true; syncPreview(); prefetch() }
+        .onAppear {
+            visible = true; model.feedOnScreen = true; syncPreview(); prefetch()
+            #if targetEnvironment(macCatalyst)
+            FeedWheelMonitor.shared.start(
+                shouldCapture: {
+                    // 只读实时状态：@State 与引用对象随视图更新，不捕获会过期的环境值。
+                    visible && model.playback == nil && model.tabSelection.index == 0
+                        && model.theme == .immersive && discussion == nil && legacyDetail == nil
+                        && loader.dramas.count > 1
+                },
+                onStep: { stepFeed($0) }
+            )
+            #endif
+        }
         .onChange(of: keyRouter.feedTick) { _ in stepFeed(keyRouter.feedDirection) }
         .onChange(of: keyRouter.feedPlayTick) { _ in playCurrentFromFeed() }
+        .onChange(of: model.tabSelection.tabClickTick) { _ in preview.pauseIfPlaying() }
+        .onChange(of: model.tabSelection.index) { _ in
+            if model.tabSelection.index == 0, visible { syncPreview() }
+            else { closeComments(); preview.leavePage(); model.recommendationPreloads.clear() }
+        }
         .onDisappear {
             discussion = nil; visible = false; model.feedOnScreen = false
+            #if targetEnvironment(macCatalyst)
+            FeedWheelMonitor.shared.stop()
+            #endif
             model.refreshSystemAppearance(); syncPreview()
         }
         .onChange(of: model.playback?.id) { playbackID in
@@ -611,22 +697,39 @@ private struct ImmersiveFeed: View {
 
     @ViewBuilder private func pages(size: CGSize, insets: EdgeInsets, stage: CGSize) -> some View {
         if #available(iOS 17, *) {
-            let pager = ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(loader.dramas.enumerated()), id: \.element.id) { index, drama in
-                        page(drama, index: index, size: size, insets: insets, stage: stage).id(drama.id)
-                    }
-                }.scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.paging)
-            .scrollIndicators(.hidden)
-            .scrollDisabled(discussion != nil)
-            // Keep the current page whole when the device folds or unfolds.
-            .scrollPosition(id: $current, anchor: .top)
-            if #available(iOS 18, *) {
-                pager.onScrollPhaseChange { _, phase in isPaging = phase != .idle }
-            } else {
-                pager.simultaneousGesture(DragGesture().updating($dragging) { _, dragging, _ in dragging = true })
+            let key = layoutKey(size)
+            ScrollViewReader { proxy in
+                let pager = ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(loader.dramas.enumerated()), id: \.element.id) { index, drama in
+                            page(drama, index: index, size: size, insets: insets, stage: stage).id(drama.id)
+                        }
+                    }.scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollIndicators(.hidden)
+                .scrollDisabled(discussion != nil)
+                // Keep the current page whole when the device folds or unfolds.
+                .scrollPosition(id: $current, anchor: .top)
+                // 窗口改尺寸后底层分页视图仍按旧页高定位，滚轮翻页会停在两页中间；尺寸停稳后重建分页器并回到当前页顶部。
+                .id(pagerLayoutKey)
+                .onAppear {
+                    if pagerLayoutKey.isEmpty { pagerLayoutKey = key }
+                    guard let id = current else { return }
+                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
+                }
+                .task(id: key) {
+                    guard pagerLayoutKey != key else { return }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    guard !Task.isCancelled else { return }
+                    isPaging = false
+                    pagerLayoutKey = key
+                }
+                if #available(iOS 18, *) {
+                    pager.onScrollPhaseChange { _, phase in isPaging = phase != .idle }
+                } else {
+                    pager.simultaneousGesture(DragGesture().updating($dragging) { _, dragging, _ in dragging = true })
+                }
             }
         } else {
             LegacyImmersivePager(dramas: loader.dramas, current: $current, isPaging: $isPaging, pagingLocked: discussion != nil) { index, drama in
@@ -638,6 +741,10 @@ private struct ImmersiveFeed: View {
                     .ignoresSafeArea()
             }
         }
+    }
+
+    private func layoutKey(_ size: CGSize) -> String {
+        "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))"
     }
 
     private func page(_ drama: Drama, index: Int, size: CGSize, insets: EdgeInsets, stage: CGSize,
@@ -653,11 +760,6 @@ private struct ImmersiveFeed: View {
                              isCurrent: { isCurrentPage(drama) }, openComments: { showComments(drama) })
             .frame(width: size.width, height: size.height)
             .clipped()
-            .background {
-                #if targetEnvironment(macCatalyst)
-                WheelFeedStepper { stepFeed($0) }
-                #endif
-            }
     }
 
     /// One mouse wheel notch should move the feed by one page. The scroll view's own
@@ -848,7 +950,7 @@ private struct ImmersiveFeed: View {
                             Capsule().fill(Color.clear).frame(width: 18, height: 3)
                             if selected {
                                 Capsule()
-                                    .fill(Color(hex: 0xFF805F))
+                                    .fill(model.appearance.accent)
                                     .frame(width: 18, height: 3)
                                     .matchedGeometryEffect(id: "immersiveTabIndicator", in: immersiveTabNamespace)
                             }
@@ -866,10 +968,10 @@ private struct ImmersiveFeed: View {
 
     private func topBarIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 18, weight: .semibold))
-            .frame(width: Self.topBarControlHeight, height: Self.topBarControlHeight)
-            .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
-            .contentShape(Rectangle())
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 38, height: 38)
+            .contentShape(Circle())
     }
 
     @ViewBuilder private var placeholder: some View {
@@ -905,9 +1007,9 @@ private struct ImmersiveFeed: View {
     private func endBanner(_ banner: (String, String?, () -> Void)) -> some View {
         HStack(spacing: 4) {
             Text(banner.0).font(.footnote).foregroundStyle(.white).lineLimit(2).padding(.vertical, 8)
-            if let action = banner.1 { Button(action, action: banner.2).font(.footnote.weight(.semibold)).foregroundStyle(Color(hex: 0xFFC56B)) }
+            if let action = banner.1 { Button(action, action: banner.2).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.92)) }
         }.padding(.leading, 16).padding(.trailing, banner.1 == nil ? 16 : 8).frame(minHeight: 40)
-            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 24)
+            .background(.black.opacity(0.62), in: Capsule()).padding(.horizontal, 24)
     }
 }
 
@@ -1066,7 +1168,7 @@ private struct ImmersivePage: View {
                         if let image = phase.image {
                             image.resizable().aspectRatio(contentMode: model.feedAspectMode == .fit ? .fit : .fill)
                         }
-                        else { LinearGradient(colors: [Color(hex: 0x3A2A26), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom) }
+                        else { LinearGradient(colors: [Color(hex: 0x2C2C2E), Color(hex: 0x141416)], startPoint: .top, endPoint: .bottom) }
                     }
                 }
             }
@@ -1183,37 +1285,6 @@ private struct ImmersivePage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(spacing: roomy ? 14 : 8) {
-                let favorite = model.isFavorite(drama)
-                let favBusy = model.isFavoriteBusy(drama)
-                let initial = initialFavorite ?? favorite
-                let favoriteDelta: Int64 = (favorite && !initial) ? 1 : ((!favorite && initial) ? -1 : 0)
-                let baseFavorites = active ? (preview.detail?.favorites ?? 0) : 0
-                let displayFavorites = baseFavorites > 0 ? max(0, baseFavorites + favoriteDelta) : 0
-                let favoriteText = SeriesMetricFormat.railCount(displayFavorites, fallback: favorite ? "已收藏" : "收藏")
-                let commentCount = previewEpisode?.commentCount ?? drama.commentCount
-                let commentText = SeriesMetricFormat.railCount(commentCount, fallback: "评论")
-                Button { model.toggleFavorite(drama) } label: {
-                    rail(favorite ? "star.fill" : "star", favoriteText,
-                         tint: favorite ? Color(hex: 0xFFC56B) : .white)
-                        .opacity(favBusy ? 0.65 : 1)
-                }
-                .disabled(favBusy)
-                .accessibilityLabel(favorite ? "取消收藏" : "收藏")
-                .accessibilityIdentifier("immersive_favorite_\(index)")
-
-                Button(action: openComments) { rail("bubble.left", commentText) }
-                    .accessibilityLabel("评论")
-                    .accessibilityIdentifier("immersive_comments_\(index)")
-
-                detailLink {
-                    rail("square.grid.2x2", "选集")
-                }
-                .accessibilityIdentifier("immersive_episodes_\(index)")
-            }
-            .buttonStyle(.plain)
-            .onAppear { initialFavorite = model.isFavorite(drama) }
-            .onChange(of: drama.id) { _ in initialFavorite = model.isFavorite(drama) }
         }
         .frame(maxWidth: wide ? 560 : .infinity)
         .padding(.leading, 16 + insets.leading)
@@ -1259,7 +1330,7 @@ private struct ImmersivePage: View {
         }()
         return HStack(spacing: 6) {
             Circle()
-                .fill(continues ? Color(hex: 0xFFC56B) : Color(hex: 0xFF805F))
+                .fill(model.appearance.accent)
                 .frame(width: 6, height: 6)
             Text(statusText)
                 .font(.system(size: 11, weight: .semibold))
@@ -1271,24 +1342,29 @@ private struct ImmersivePage: View {
                     .foregroundStyle(.white.opacity(0.4))
                 Text("\(heatLabel)热播")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0xFFD0B8))
+                    .foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(.black.opacity(0.46), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 0.75))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.black.opacity(0.46), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.75))
     }
 
     private func playButton(episodeNumber: Int?) -> some View {
         let continues = episodeNumber != nil
         let clampedProgress = active ? min(max(preview.progress, 0), 1) : 0
+        let accent = model.appearance.accent
+        // 已试看部分用完整主题色，未试看部分完全透明无色；随进度推进深色越来越多。
+        let buttonFill = accent
+        // 字色按主题色亮度自适应：背景偏深用白字，偏浅用黑字。
+        let ink: Color = accent.luminance > 0.6 ? .black : .white
         return Button { playFull() } label: {
             ZStack {
                 HStack(spacing: 6) {
                     if model.openingDramaID == drama.id {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(ink)
                     } else {
                         Image(systemName: continues ? "forward.end.fill" : "play.fill")
                             .font(.system(size: 13, weight: .semibold))
@@ -1298,49 +1374,36 @@ private struct ImmersivePage: View {
                     if let episodeNumber {
                         Text(verbatim: "· 第 \(episodeNumber) 集")
                             .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(ink.opacity(0.88))
                     } else if totalEpisodes > 0 {
                         Text(verbatim: "· 全 \(totalEpisodes) 集")
                             .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.8))
+                            .foregroundStyle(ink.opacity(0.8))
                     }
                 }
                 .id(continues)
                 .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
                 .frame(maxWidth: .infinity, minHeight: roomy ? 46 : 42)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(ink)
             .background {
                 ZStack(alignment: .leading) {
-                    if active && preview.ended {
-                        Color(hex: 0xC94426)
-                    } else {
-                        Color.white.opacity(0.16)
-                        if active && preview.player != nil {
-                            GeometryReader { bar in
-                                LinearGradient(
-                                    colors: [
-                                        Color(hex: 0xC94426).opacity(0.46),
-                                        Color(hex: 0xFF805F).opacity(0.68),
-                                        Color(hex: 0xFFD099).opacity(0.76)
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
+                    Color.clear
+                    if active && preview.player != nil && !preview.ended {
+                        GeometryReader { bar in
+                            Rectangle()
+                                .fill(buttonFill)
                                 .frame(width: bar.size.width * CGFloat(clampedProgress), height: bar.size.height)
                                 .animation(.linear(duration: 0.26), value: clampedProgress)
-                            }
-                            .allowsHitTesting(false)
                         }
+                        .allowsHitTesting(false)
                     }
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(continues ? Color(hex: 0xFFC58A).opacity(0.45) : .white.opacity(0.22), lineWidth: 0.75)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous).stroke(accent, lineWidth: 1))
             .scaleEffect(continues ? 1.02 : 1)
         }
         .buttonStyle(.plain)
@@ -1361,82 +1424,26 @@ private struct ImmersivePage: View {
         model.play(detail, resume: preview.resumeEntry(in: detail, saved: watchedEntry),
                    recordsLocalHistory: true, feedPreview: preview)
     }
-
-    private func rail(_ symbol: String, _ label: String, tint: Color = .white) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol)
-                .font(.system(size: 26))
-                .foregroundStyle(tint)
-                .frame(height: 30)
-                .shadow(color: .black.opacity(0.55), radius: 5, y: 2)
-            Text(label)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.95))
-                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
-        }
-        .frame(minWidth: 48, minHeight: 48)
-        .contentShape(Rectangle())
-    }
 }
 
 struct DiscoverView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.layoutDirection) private var layoutDirection
     @StateObject private var loader = CatalogLoader()
-    @State private var genre = "short_play"
-    @State private var viewportWidth: CGFloat = 0
-    @State private var channelFrame = CGRect.null
-    @State private var filterFrame = CGRect.null
-    @GestureState(resetTransaction: Transaction(animation: .interactiveSpring(response: 0.32, dampingFraction: 0.86)))
-    private var swipePage: CGFloat?
+    private let genre = "short_play"
     @State private var groups: [FilterGroup] = []
     @State private var selection: [String: String] = [:]
-    @State private var draft: [String: String] = [:]
-    @State private var filtersVisible = false
     @State private var filtersError: String?
     @State private var filtersLoading = false
-    private let genres = ["short_play", "comic_series", "ai_series"]
-
-    private func genreTitle(_ value: String) -> String {
-        switch value {
-        case "short_play": return "短剧"
-        case "comic_series": return "漫剧"
-        case "ai_series": return "AI 剧"
-        default: return value
-        }
-    }
 
     var body: some View {
         CatalogColumns(spacing: 16) {
-            HStack(spacing: 10) {
-                ChannelStrip(items: genres, selection: $genre, prefix: "discover", page: swipePage,
-                             fixedTitleSlots: true, title: genreTitle)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("discoverViewport")) } action: { channelFrame = $0 }
-                Spacer(minLength: 4)
-                NavigationLink { SearchView() } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("搜索")
-                            .font(.system(size: 13.5, weight: .semibold))
-                    }
-                    .foregroundStyle(model.appearance.ink)
-                    .padding(.horizontal, 13)
-                    .frame(minHeight: 40)
-                    .background(model.appearance.surface, in: Capsule())
-                    .overlay(Capsule().stroke(EditorialPalette.cardBorder(dark: model.appearance.dark), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("搜索短剧")
-            }
-
             HStack(spacing: 10) {
                 NavigationLink { NewDramaCalendarView() } label: {
                     DiscoverQuickEntryCard(
                         symbol: "calendar",
                         title: "上新日历",
                         subtitle: "新剧排期 & 预约",
-                        tint: Color(hex: 0xE25B33)
+                        tint: model.appearance.accent
                     )
                 }
                 .buttonStyle(.plain)
@@ -1447,7 +1454,7 @@ struct DiscoverView: View {
                         symbol: "chart.bar.fill",
                         title: "热门榜单",
                         subtitle: "热播榜 & 演员榜",
-                        tint: Color(hex: 0xD9822B)
+                        tint: model.appearance.accent
                     )
                 }
                 .buttonStyle(.plain)
@@ -1455,8 +1462,9 @@ struct DiscoverView: View {
             }
 
             quickFilterBar
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("discoverViewport")) } action: { filterFrame = $0 }
         } results: {
+            SearchEntry()
+                .frame(maxWidth: .infinity)
             if model.appearance == .cards {
                 LazyVStack(spacing: 12) { ForEach(loader.dramas) { drama in DramaListRow(drama: drama).onAppear { loader.itemAppeared(drama) { load() } } } }
             } else {
@@ -1470,127 +1478,81 @@ struct DiscoverView: View {
                     }
                 }
             }
-            if loader.dramas.isEmpty && !loader.isLoading && loader.error == nil { EmptyStateView(symbol: "line.3.horizontal.decrease.circle", title: "没有符合条件的剧集", message: "试试减少筛选条件，或切换内容类型。") }
+            if loader.dramas.isEmpty && !loader.isLoading && loader.error == nil { EmptyStateView(symbol: "line.3.horizontal.decrease.circle", title: "没有符合条件的剧集", message: "试试减少筛选条件，或稍后刷新。") }
             LoadMoreView(loader: loader) { load(reset: loader.dramas.isEmpty) }
         }
-        .contentShape(Rectangle())
-        .coordinateSpace(name: "discoverViewport")
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
-        // A short drag can end over the same poster. Cancel the link press once a horizontal drag starts.
-        .disabled(swipePage != nil)
-        .simultaneousGesture(channelSwipe)
         .navigationTitle("发现")
         .appBackground(model.appearance).tabRoot(model.appearance)
         .refreshable { load(reset: true) }
-        .task(id: genre) {
+        .task {
             selection = [:]
-            draft = [:]
             groups = []
             load(reset: true)
             await loadFilters()
         }
-        .sheet(isPresented: $filtersVisible) { filterSheet }
-    }
-
-    private var channelSwipe: some Gesture {
-        DragGesture(minimumDistance: 18, coordinateSpace: .named("discoverViewport"))
-            .updating($swipePage) { value, page, _ in
-                page = channelPosition(for: value)
-            }
-            .onEnded { value in
-                guard let page = channelPosition(for: value) else { return }
-                let index = Int(page.rounded())
-                if genres[index] != genre { genre = genres[index] }
-            }
-    }
-
-    private func channelPosition(for value: DragGesture.Value) -> CGFloat? {
-        // Keep edge gestures, horizontal strips and vertical list scrolling independent.
-        let start = value.startLocation
-        let drag = value.translation
-        guard start.x > 24, start.x < viewportWidth - 24,
-              !channelFrame.contains(start), !filterFrame.contains(start),
-              abs(drag.width) > 1.5 * abs(drag.height),
-              let index = genres.firstIndex(of: genre) else { return nil }
-
-        let distance = min(180, viewportWidth / 3)
-        let delta = (layoutDirection == .rightToLeft ? drag.width : -drag.width) / distance
-        return min(CGFloat(genres.count - 1), max(0, CGFloat(index) + min(1, max(-1, delta))))
     }
 
     private var quickFilterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                EditorialTagChip(
-                    title: "筛选",
-                    selected: !selection.isEmpty,
-                    leadingSymbol: "slider.horizontal.3",
-                    badgeCount: selection.count
-                ) {
-                    draft = selection
-                    filtersVisible = true
+        let theme = model.appearance
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("筛选")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(theme.ink)
+            if filtersLoading {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取筛选条件…").font(.system(size: 12)).foregroundStyle(theme.muted)
                 }
-
-                if let primary = groups.first {
-                    let options = primary.options.filter { !$0.id.isEmpty }.prefix(10)
-                    if !options.isEmpty {
-                        EditorialTagChip(title: "全部", selected: selection[primary.id] == nil) {
-                            if selection[primary.id] != nil {
-                                selection.removeValue(forKey: primary.id)
-                                load(reset: true)
-                            }
-                        }
-                        ForEach(Array(options), id: \.id) { option in
-                            let active = selection[primary.id] == option.id
-                            EditorialTagChip(title: option.name, selected: active) {
-                                if active { selection.removeValue(forKey: primary.id) }
-                                else { selection[primary.id] = option.id }
-                                load(reset: true)
-                            }
-                        }
-                    }
+            } else if let filtersError {
+                HStack(spacing: 8) {
+                    Text(filtersError).font(.system(size: 12)).foregroundStyle(theme.muted).lineLimit(1)
+                    Button("重试") { Task { await loadFilters() } }
+                        .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent, cornerRadius: AppButtonRadius.large))
                 }
-            }
-            .padding(.vertical, 1)
-        }
-    }
-
-    private var filterSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 23) {
-                    if filtersLoading { ProgressView("正在读取筛选条件…") }
-                    if let filtersError { FailureView(message: filtersError) { Task { await loadFilters() } } }
-                    ForEach(groups, id: \.id) { group in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(group.name).font(.headline).foregroundStyle(model.appearance.ink)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    EditorialTagChip(title: "全部", selected: draft[group.id] == nil) { draft.removeValue(forKey: group.id) }
-                                    ForEach(group.options.filter { !$0.id.isEmpty }, id: \.id) { option in
-                                        EditorialTagChip(title: option.name, selected: draft[group.id] == option.id) {
-                                            if draft[group.id] == option.id { draft.removeValue(forKey: group.id) }
-                                            else { draft[group.id] = option.id }
-                                        }
-                                    }
+            } else if !groups.isEmpty {
+                ForEach(groups, id: \.id) { group in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(group.name)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.muted)
+                        WrapFlowLayout(spacing: 6) {
+                            EditorialTagChip(title: "全部", selected: selection[group.id] == nil, compact: true) {
+                                if selection[group.id] != nil {
+                                    selection.removeValue(forKey: group.id)
+                                    load(reset: true)
+                                }
+                            }
+                            ForEach(group.options.filter { !$0.id.isEmpty }, id: \.id) { option in
+                                let active = selection[group.id] == option.id
+                                EditorialTagChip(title: option.name, selected: active, compact: true) {
+                                    if active { selection.removeValue(forKey: group.id) }
+                                    else { selection[group.id] = option.id }
+                                    load(reset: true)
                                 }
                             }
                         }
                     }
-                    if groups.isEmpty && !filtersLoading && filtersError == nil { Text("当前类型暂无更多筛选条件。").foregroundStyle(model.appearance.muted) }
-                }.padding(20)
-            }.appBackground(model.appearance).navigationTitle("筛选").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { filtersVisible = false } } }
-                .safeAreaInset(edge: .bottom) { HStack(spacing: 12) { Button("重置") { draft = [:] }.buttonStyle(.bordered).frame(maxWidth: .infinity); Button("查看结果") { selection = draft; filtersVisible = false; load(reset: true) }.buttonStyle(.borderedProminent).frame(maxWidth: .infinity) }.tint(model.appearance.accent).controlSize(.large).padding().background(model.appearance.surface) }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                }
+                HStack(spacing: 8) {
+                    Button("重置") {
+                        selection = [:]
+                        load(reset: true)
+                    }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent, cornerRadius: AppButtonRadius.large))
+                    Button("查看结果") { load(reset: true) }
+                        .buttonStyle(CompactActionButtonStyle(tint: theme.accent, foreground: theme.onAccent, cornerRadius: AppButtonRadius.regular))
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 1)
     }
 
-    private func load(reset: Bool = false) { let kind = genre, filters = selection; loader.load(reset: reset) { try await DramaAPI.shared.browse(genre: kind, filters: filters, offset: $0) } }
+    private func load(reset: Bool = false) { let filters = selection; loader.load(reset: reset) { try await DramaAPI.shared.browse(genre: genre, filters: filters, offset: $0) } }
     private func loadFilters() async {
         filtersLoading = true; filtersError = nil
-        let selected = genre
-        do { let result = try await DramaAPI.shared.filters(genre: selected); guard !Task.isCancelled, selected == genre else { return }; groups = result; filtersLoading = false }
-        catch { guard !Task.isCancelled, selected == genre else { return }; filtersError = friendlyError(error); groups = []; filtersLoading = false }
+        do { let result = try await DramaAPI.shared.filters(genre: genre); guard !Task.isCancelled else { return }; groups = result; filtersLoading = false }
+        catch { guard !Task.isCancelled else { return }; filtersError = friendlyError(error); groups = []; filtersLoading = false }
     }
 }
 
@@ -1668,6 +1630,37 @@ struct SearchView: View {
                     }
                     .accessibilityIdentifier("search.history")
                 }
+                if !trending.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "flame.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(model.appearance.accent)
+                            Text("搜索热词").font(.subheadline.bold()).foregroundStyle(model.appearance.ink)
+                        }
+                        ForEach(Array(trending.prefix(10).enumerated()), id: \.element.id) { index, drama in
+                            Button {
+                                query = drama.title
+                                submit()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text("\(index + 1)")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                        .foregroundStyle(index < 3 ? model.appearance.accent : model.appearance.muted)
+                                        .frame(width: 20, alignment: .leading)
+                                    Text(drama.title).font(.subheadline).foregroundStyle(model.appearance.ink).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(minHeight: 34)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(EditorialPalette.cardBorder(dark: model.appearance.dark), lineWidth: 1))
+                    .accessibilityIdentifier("search.hotWords")
+                }
             } results: {
                 if submitted.isEmpty {
                     if !trending.isEmpty {
@@ -1711,10 +1704,6 @@ struct SearchView: View {
 
     private var searchHeroHeader: some View {
         let theme = model.appearance
-        let placeholder = theme.dark ? theme.muted : Color(hex: 0x8A817A)
-        let submitInk = theme.dark ? theme.background : Color.white
-        let submitFill = theme.dark ? theme.accent : Color(hex: 0xD14626)
-        let disabledFill = theme.dark ? theme.ink.opacity(0.08) : Color(hex: 0xEEE8E2)
         return HStack(spacing: 10) {
             Button {
                 focused = false
@@ -1725,22 +1714,20 @@ struct SearchView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("返回")
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.dark ? theme.muted : Color(hex: 0x6B625C))
-                TextField(
-                    "",
-                    text: $query,
-                    prompt: Text("搜索剧名或关键词").foregroundColor(placeholder)
-                )
-                .font(.system(size: 14.5))
-                .foregroundStyle(theme.dark ? theme.ink : Color(hex: 0x292421))
-                .tint(theme.accent)
-                .submitLabel(.search)
-                .focused($focused)
-                .onSubmit(submit)
-
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(theme.muted)
+                TextField("", text: $query, prompt: Text("搜索剧名，发现好故事").foregroundStyle(theme.muted), axis: .vertical)
+                    .lineLimit(1)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.ink)
+                    .tint(theme.accent)
+                    .submitLabel(.search)
+                    .focused($focused)
+                    .focusEffectDisabled()
+                    .onSubmit(submit)
                 if !query.isEmpty {
                     Button {
                         query = ""
@@ -1748,41 +1735,34 @@ struct SearchView: View {
                         suggestions = []
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
-                            .foregroundStyle(theme.dark ? theme.muted : Color(hex: 0x9B9088))
+                            .font(.system(size: 14))
+                            .foregroundStyle(theme.muted)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("清空搜索词")
                 }
-
                 Button(action: submit) {
                     Text("搜索")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(canSubmit ? submitInk : placeholder)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(canSubmit ? submitFill : disabledFill, in: Capsule())
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(theme.accent)
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSubmit)
+                .accessibilityLabel("搜索短剧")
             }
-            .padding(.leading, 13)
-            .padding(.trailing, 4)
-            .frame(minHeight: 40)
-            .background(theme.surface, in: Capsule())
-            .overlay {
-                if theme.dark {
-                    Capsule().strokeBorder(focused ? theme.accent.opacity(0.70) : theme.ink.opacity(0.18))
-                        .allowsHitTesting(false)
-                }
-            }
-            .shadow(color: .black.opacity(theme.dark ? 0 : 0.12), radius: 6, y: 2)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(theme.dark ? theme.fill : Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(EditorialPalette.cardBorder(dark: theme.dark), lineWidth: 1)
+            )
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
-        .background { EditorialHeroBackground(theme: theme, glowRadius: 200) }
+        .background { EditorialHeroBackground(theme: theme) }
     }
 
     private var searchTrendingSection: some View {
@@ -1857,105 +1837,98 @@ struct DramaListRow: View {
 }
 
 #if targetEnvironment(macCatalyst)
-/// SwiftUI's paging needs around half a screen of scrolling before it flips. A discrete
-/// mouse wheel notch only travels a few points, so stepping the feed took dozens of
-/// clicks. This turns one notch into one page step, without touching the scroll view's
-/// own handling of trackpad and touch input.
-private struct WheelFeedStepper: UIViewRepresentable {
-    let onStep: (Int) -> Void
+/// 推荐页滚轮整页切换：直接监听本地 scrollWheel 事件，把一次滚动当作一次翻页，并吞掉
+/// 发往推荐页的滚动事件，避免系统 ScrollView 再按半屏分页阈值滚动。
+/// 不依赖底层 UIScrollView 的手势状态：从播放页返回后 scroll view 重建或其滚轮配置复位，
+/// 会让原先挂在 scroll view 上的 discrete recognizer 失效，表现为滚很多次才动、只滚半屏。
+@MainActor
+final class FeedWheelMonitor {
+    static let shared = FeedWheelMonitor()
+    private var token: AnyObject?
+    private var shouldCapture: (() -> Bool)?
+    private var onStep: ((Int) -> Void)?
+    private var preciseRemainder: CGFloat = 0
+    private var lastStep: TimeInterval = 0
 
-    func makeUIView(context: Context) -> UIView {
-        let probe = Probe()
-        probe.isUserInteractionEnabled = false
-        probe.backgroundColor = .clear
-        probe.onEnterWindow = { [weak probe, weak coordinator = context.coordinator] in
-            guard let probe, let coordinator else { return }
-            coordinator.attach(probe)
+    func start(shouldCapture: @escaping () -> Bool, onStep: @escaping (Int) -> Void) {
+        self.shouldCapture = shouldCapture
+        self.onStep = onStep
+        preciseRemainder = 0
+        lastStep = 0
+        guard token == nil, let cls = NSClassFromString("NSEvent") else { return }
+        let sel = NSSelectorFromString("addLocalMonitorForEventsMatchingMask:handler:")
+        guard let imp = class_getMethodImplementation(object_getClass(cls), sel) else { return }
+        typealias AddFn = @convention(c) (AnyObject, Selector, UInt, AnyObject) -> AnyObject?
+        let block: @convention(block) (AnyObject) -> AnyObject? = { [weak self] event in
+            let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
+            return consumed ? nil : event
         }
-        return probe
+        token = unsafeBitCast(imp, to: AddFn.self)(cls as AnyObject, sel, UInt(1 << 22), unsafeBitCast(block, to: AnyObject.self))
     }
 
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.onStep = onStep
-        if let probe = view as? Probe { context.coordinator.attach(probe) }
+    /// 监听常驻，只清空回调；推荐页再次出现时重新绑定，不需要反复装卸 monitor。
+    func stop() {
+        shouldCapture = nil
+        onStep = nil
+        preciseRemainder = 0
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Probe: UIView {
-        var onEnterWindow: (() -> Void)?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            onEnterWindow?()
-        }
-
-        func nearestScrollView() -> UIScrollView? {
-            var node: UIView? = superview
-            while let current = node {
-                if let scroll = current as? UIScrollView { return scroll }
-                node = current.superview
+    private func handle(_ event: AnyObject) -> Bool {
+        guard shouldCapture?() == true else { return false }
+        // 本地监听器覆盖整个 App；设置窗口、系统取色面板等其他窗口里的滚动不能被推荐页吞掉并翻页。
+        guard let event = event as? NSObject,
+              let window = event.value(forKey: "window") as? NSObject else { return false }
+        let title = window.value(forKey: "title") as? String ?? ""
+        // 取色器是独立浮窗（NSColorPanel），标题随系统语言可能是「颜色」或「Colors」。
+        let className = String(describing: type(of: window))
+        let blockedTitles: Set<String> = ["设置", "颜色", "Colors", "Colours", "Settings"]
+        guard !blockedTitles.contains(title), !className.contains("ColorPanel"), !className.contains("Panel") else { return false }
+        guard let cls = object_getClass(event) else { return false }
+        typealias DoubleFn = @convention(c) (AnyObject, Selector) -> Double
+        typealias BoolFn = @convention(c) (AnyObject, Selector) -> Bool
+        let preciseSel = NSSelectorFromString("hasPreciseScrollingDeltas")
+        let ySel = NSSelectorFromString("scrollingDeltaY")
+        let xSel = NSSelectorFromString("scrollingDeltaX")
+        guard let preciseIMP = class_getMethodImplementation(cls, preciseSel),
+              let yIMP = class_getMethodImplementation(cls, ySel),
+              let xIMP = class_getMethodImplementation(cls, xSel) else { return false }
+        let precise = unsafeBitCast(preciseIMP, to: BoolFn.self)(event, preciseSel)
+        let dy = unsafeBitCast(yIMP, to: DoubleFn.self)(event, ySel)
+        let dx = unsafeBitCast(xIMP, to: DoubleFn.self)(event, xSel)
+        guard abs(dy) >= abs(dx), dy != 0 else { return false }
+        if precise {
+            // 触控板：累计到阈值才切一页，满足后归零（一次手势至多配合冷却再切一页）。
+            preciseRemainder += CGFloat(dy)
+            if abs(preciseRemainder) >= 48 {
+                preciseRemainder = 0
+                step(dy < 0 ? 1 : -1)
             }
-            return nil
+        } else {
+            // 普通鼠标滚轮：一格滚轮切一页。
+            preciseRemainder = 0
+            step(dy < 0 ? 1 : -1)
         }
+        return true
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onStep: ((Int) -> Void)?
-        private weak var scrollView: UIScrollView?
-        private weak var wheel: UIPanGestureRecognizer?
-        private var consumed = true
-        private var lastStep: TimeInterval = 0
-
-        private static var attached: Set<ObjectIdentifier> = []
-        private static var keeper: Coordinator?
-
-        func attach(_ probe: Probe) {
-            guard let target = probe.nearestScrollView() else { return }
-            let key = ObjectIdentifier(target)
-            // Every page hosts its own probe. Without this guard each of them installs its
-            // own recognizer, so a single notch advances three pages at once.
-            guard !Self.attached.contains(key) else { return }
-            Self.attached.insert(key)
-            // Keep this coordinator alive so the one recognizer survives lazy page reuse.
-            Self.keeper = self
-            // Let the scroll view ignore discrete wheel events. Otherwise one notch both
-            // steps a page here and scrolls the paging view, which reads as two pages.
-            target.panGestureRecognizer.allowedScrollTypesMask = .continuous
-            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handleWheel(_:)))
-            recognizer.allowedScrollTypesMask = .discrete
-            // Scroll events only: a zero touch limit keeps finger and mouse drags going to
-            // the scroll view instead of being read as wheel steps.
-            recognizer.maximumNumberOfTouches = 0
-            recognizer.delegate = self
-            recognizer.cancelsTouchesInView = false
-            target.addGestureRecognizer(recognizer)
-            wheel = recognizer
-            scrollView = target
-        }
-
-        @objc private func handleWheel(_ recognizer: UIPanGestureRecognizer) {
-            switch recognizer.state {
-            case .began:
-                consumed = false
-            case .changed, .ended:
-                guard !consumed else { return }
-                let travel = recognizer.translation(in: recognizer.view).y
-                guard abs(travel) >= 20 else { return }
-                consumed = true
-                // One physical notch often arrives as several separate pan gestures.
-                // Without a cooldown a single notch advances two or three pages.
-                let now = ProcessInfo.processInfo.systemUptime
-                guard now - lastStep >= 0.45 else { return }
-                lastStep = now
-                onStep?(travel < 0 ? 1 : -1)
-            default:
-                break
-            }
-        }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    private func step(_ direction: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        // 一格物理滚轮常拆成多个事件，冷却避免一次滚动翻多页。
+        guard now - lastStep >= 0.35 else { return }
+        lastStep = now
+        onStep?(direction)
     }
 }
 #endif
+
+
+/// iOS 铺满整个屏幕；macOS 桌面端保留窗口安全区，推荐页由外层加外框。
+private struct FeedContainerSafeArea: ViewModifier {
+    func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        content
+        #else
+        content.ignoresSafeArea(.container)
+        #endif
+    }
+}

@@ -2,16 +2,6 @@
 import SwiftUI
 import UIKit
 
-private enum EpisodeCommentsColors {
-    static let footerBackground = Color(hex: 0x181719)
-    static let headerBackground = Color(hex: 0x211D20)
-    static let ink = Color(hex: 0xF7F0ED)
-    static let muted = Color(hex: 0xB9ADB0)
-    static let accent = Color(hex: 0xF3AD97)
-    static let controlFill = Color.white.opacity(0.075)
-    static let rule = Color.white.opacity(0.09)
-}
-
 /// Use the whole window for orientation and the safe area for interactive content.
 /// The player and the feed keep their video layers mounted when the drawer changes sides.
 struct EpisodeCommentsLayout {
@@ -44,7 +34,6 @@ struct EpisodeCommentsPanel: View {
     @ObservedObject private var account = AccountService.shared
     @StateObject private var comments: EpisodeCommentsModel
     @State private var emojiPackReady = false
-    @State private var showsLogin = false
 
     init(seriesID: String, episodeID: String, episodeNumber: Int, side: Bool, onClose: @escaping () -> Void) {
         self.episodeNumber = episodeNumber
@@ -72,23 +61,7 @@ struct EpisodeCommentsPanel: View {
         .onDisappear(perform: comments.stopReading)
         .onChange(of: account.guessOwner) { owner in
             comments.accountChanged(to: owner)
-            if owner != nil { showsLogin = false }
         }
-        .sheet(isPresented: $showsLogin) { loginSheet }
-    }
-
-    private var loginSheet: some View {
-        NavigationStack {
-            AccountView().toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { showsLogin = false }
-                }
-            }
-        }
-        .tint(model.appearance.accent)
-        .environment(\.colorScheme, model.isDark ? .dark : .light)
-        .preferredColorScheme(model.isDark ? .dark : .light)
-        .presentationDragIndicator(.visible)
     }
 
     private var commentList: some View {
@@ -111,7 +84,7 @@ struct EpisodeCommentsPanel: View {
                         ProgressView("正在读取评论").frame(maxWidth: .infinity, minHeight: 44)
                     } else if comments.rows.isEmpty, comments.loadedFirstPage {
                         Label("本集暂无评论", systemImage: "text.bubble")
-                            .foregroundStyle(EpisodeCommentsColors.muted)
+                            .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
                             .frame(maxWidth: .infinity, minHeight: 80)
                     }
                 }
@@ -132,25 +105,25 @@ struct EpisodeCommentsPanel: View {
             AccountAvatar(url: comment.avatarURL ?? "", size: 34) {
                 Text(String(author.prefix(1)))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(EpisodeCommentsColors.accent)
+                    .foregroundStyle(model.appearance.accent)
                     .frame(width: 34, height: 34)
-                    .background(EpisodeCommentsColors.controlFill, in: Circle())
+                    .background(PlayerPanelSkin.control(model.appearance.accent, dark: model.isDark), in: Circle())
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(author).font(.subheadline.bold())
                 EpisodeCommentText(text: comment.text, emojiPackReady: emojiPackReady)
                     .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(EpisodeCommentsColors.ink.opacity(0.91))
+                    .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.91))
                 if comment.createdAt != nil || comment.likes > 0 {
                     HStack {
                         if let date = comment.createdAt { Text(date, format: .dateTime.year().month().day()) }
                         if comment.likes > 0 { Label("\(comment.likes)", systemImage: "hand.thumbsup") }
-                    }.font(.caption).foregroundStyle(EpisodeCommentsColors.muted)
+                    }.font(.caption).foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(EpisodeCommentsColors.ink)
+        .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("episodeComments.row.\(comment.id)")
     }
@@ -159,63 +132,50 @@ struct EpisodeCommentsPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             if let status = comments.sendStatus {
                 Text(status.message).font(.footnote)
-                    .foregroundStyle(status.failed ? EpisodeCommentsColors.accent : EpisodeCommentsColors.muted)
+                    .foregroundStyle(status.failed ? model.appearance.accent : PlayerPanelSkin.muted(dark: model.isDark))
                     .accessibilityIdentifier("episodeComments.sendStatus")
             }
             if account.authenticated {
-                HStack(alignment: .bottom, spacing: 12) {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        TextField("写下本集评论", text: Binding(get: { comments.draft }, set: comments.updateDraft), axis: .vertical)
-                            .lineLimit(1...(compact ? 1 : 3))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(minHeight: 44)
-                            .foregroundStyle(EpisodeCommentsColors.ink)
-                            .background(EpisodeCommentsColors.controlFill, in: RoundedRectangle(cornerRadius: 12))
-                            .accessibilityIdentifier("episodeComments.input")
-                        if !comments.draft.isEmpty {
-                            Text("\(comments.draftLength)/\(EpisodeCommentProtocol.maximumTextLength)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(comments.draftTooLong ? EpisodeCommentsColors.accent : EpisodeCommentsColors.muted)
+                HStack(alignment: .top, spacing: 12) {
+                    TextField("写下本集评论", text: Binding(get: { comments.draft }, set: comments.updateDraft), axis: .vertical)
+                        .lineLimit(1...(compact ? 1 : 3))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(height: 44)
+                        .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
+                        .tint(PlayerPanelSkin.ink(dark: model.isDark))
+                        .background(model.appearance.sidebar, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(model.appearance.accent, lineWidth: 1))
+                        .accessibilityIdentifier("episodeComments.input")
+                    VStack(spacing: 1) {
+                        Button(action: comments.send) {
+                            Group {
+                                if comments.sending { ProgressView().tint(model.appearance.accent) }
+                                else { Text("发送").font(.subheadline.weight(.semibold)) }
+                            }
+                            .frame(minWidth: 58)
+                            .frame(height: 30)
+                            .foregroundStyle(comments.canSend ? model.appearance.onAccent : PlayerPanelSkin.muted(dark: model.isDark))
+                            .background(comments.canSend ? model.appearance.accent : model.appearance.soft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+                        .disabled(!comments.canSend)
+                        .accessibilityLabel(comments.sending ? "正在发送" : "发送")
+                        .accessibilityIdentifier("episodeComments.send")
+                        Text("\(comments.draftLength)/\(EpisodeCommentProtocol.maximumTextLength)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(comments.draftTooLong ? model.appearance.accent : PlayerPanelSkin.muted(dark: model.isDark))
+                            .frame(minWidth: 58)
                     }
-                    Button(action: comments.send) {
-                        Group {
-                            if comments.sending { ProgressView().tint(EpisodeCommentsColors.accent) }
-                            else { Text("发送").font(.subheadline.weight(.semibold)) }
-                        }
-                        .frame(minWidth: 58, minHeight: 44)
-                        .foregroundStyle(comments.canSend ? EpisodeCommentsColors.footerBackground : EpisodeCommentsColors.muted)
-                        .background(comments.canSend ? EpisodeCommentsColors.accent : EpisodeCommentsColors.controlFill, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!comments.canSend)
-                    .accessibilityLabel(comments.sending ? "正在发送" : "发送")
-                    .accessibilityIdentifier("episodeComments.send")
                 }
-            } else {
-                Button { showsLogin = true } label: {
-                    HStack(spacing: 8) {
-                        Label("登录后发表评论", systemImage: "person.crop.circle")
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(EpisodeCommentsColors.accent)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(EpisodeCommentsColors.controlFill, in: RoundedRectangle(cornerRadius: 12))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("episodeComments.login")
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         // Only the outer drawer paints into the home indicator area.
-        .background { EpisodeCommentsColors.footerBackground }
+        .background { model.appearance.sidebar }
         .overlay(alignment: .top) {
-            Rectangle().fill(EpisodeCommentsColors.rule).frame(height: 1).allowsHitTesting(false)
+            Rectangle().fill(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.14)).frame(height: 1).allowsHitTesting(false)
         }
     }
 }
@@ -234,6 +194,7 @@ private struct LastVisibleEpisodeCommentKey: PreferenceKey {
 }
 
 struct EpisodeCommentsDrawer<Content: View>: View {
+    @EnvironmentObject private var model: AppModel
     let episodeNumber: Int?
     let side: Bool
     let canRefresh: Bool
@@ -265,23 +226,20 @@ struct EpisodeCommentsDrawer<Content: View>: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("episodeComments.drawer")
         .background {
-            EpisodeCommentsDrawerShape(side: side).fill(
-                LinearGradient(colors: [EpisodeCommentsColors.headerBackground, EpisodeCommentsColors.footerBackground],
-                               startPoint: .top, endPoint: .bottom)
-            )
-            .ignoresSafeArea(.container, edges: side ? [.trailing, .bottom] : .bottom)
+            EpisodeCommentsDrawerShape(side: side).fill(model.appearance.sidebar)
+                .ignoresSafeArea(.container, edges: side ? [.trailing, .bottom] : .bottom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
         .offset(x: side ? max(dragOffset, closingOffset) : 0, y: side ? 0 : max(dragOffset, closingOffset))
-        .tint(EpisodeCommentsColors.accent)
-        .environment(\.colorScheme, .dark)
+        .tint(model.appearance.accent)
+        .environment(\.colorScheme, model.isDark ? .dark : .light)
     }
 
     private var header: some View {
         VStack(spacing: 0) {
             if !side {
-                Capsule().fill(EpisodeCommentsColors.ink.opacity(0.28))
+                Capsule().fill(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.28))
                     .frame(width: 34, height: 4)
                     .padding(.top, 8)
                     .accessibilityHidden(true)
@@ -291,10 +249,10 @@ struct EpisodeCommentsDrawer<Content: View>: View {
                     Text("本集评论").font(.headline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Text(episodeNumber.map { "第 \($0) 集" } ?? "试播")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(EpisodeCommentsColors.accent)
+                        .foregroundStyle(model.appearance.accent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(EpisodeCommentsColors.accent.opacity(0.11), in: Capsule())
+                        .background(model.appearance.accent.blended(with: model.appearance.panelBackground, ratio: 0.11), in: Capsule())
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
@@ -320,7 +278,7 @@ struct EpisodeCommentsDrawer<Content: View>: View {
             .padding(.leading, 16)
             .padding(.trailing, 10)
         }
-        .foregroundStyle(EpisodeCommentsColors.ink)
+        .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("episodeComments.header")
@@ -330,9 +288,8 @@ struct EpisodeCommentsDrawer<Content: View>: View {
     private func headerIcon(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(EpisodeCommentsColors.muted)
+            .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
             .frame(width: 30, height: 30)
-            .background(EpisodeCommentsColors.controlFill, in: Circle())
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
@@ -361,11 +318,12 @@ struct EpisodeCommentsDrawer<Content: View>: View {
 struct EpisodeCommentsLoadFailure: View {
     let message: String
     let onRetry: () -> Void
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         VStack(spacing: 4) {
             Text(message).multilineTextAlignment(.center).textSelection(.enabled)
-                .font(.footnote).foregroundStyle(EpisodeCommentsColors.muted)
+                .font(.footnote).foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
             Button(action: onRetry) { Text("重新加载").frame(minHeight: 44) }
         }
         .frame(maxWidth: .infinity)
@@ -376,7 +334,7 @@ private struct EpisodeCommentsDrawerShape: Shape {
     let side: Bool
     func path(in rect: CGRect) -> Path {
         Path(UIBezierPath(roundedRect: rect, byRoundingCorners: side ? [.topLeft, .bottomLeft] : [.topLeft, .topRight],
-                          cornerRadii: CGSize(width: 20, height: 20)).cgPath)
+                          cornerRadii: CGSize(width: 10, height: 10)).cgPath)
     }
 }
 

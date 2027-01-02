@@ -2,7 +2,7 @@
 import SwiftUI
 
 private enum NewDramaCalendarTab: String, CaseIterable, Identifiable {
-    case today = "今日上新"
+    case today = "近 7 天上新"
     case recent14 = "近 14 天"
     case upcoming = "即将上线"
     var id: String { rawValue }
@@ -14,42 +14,18 @@ private enum UpcomingCalendarScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-private struct TodayCalendarStamp {
-    let monthLabel: String
-    let dayLabel: String
-    let weekdayLabel: String
-
-    static func current() -> Self {
-        let cal = Calendar.current
-        let now = Date()
-        let month = cal.component(.month, from: now)
-        let day = cal.component(.day, from: now)
-        let weekdayIndex = cal.component(.weekday, from: now)
-        let weekday: String = {
-            switch weekdayIndex {
-            case 1: return "周日"
-            case 2: return "周一"
-            case 3: return "周二"
-            case 4: return "周三"
-            case 5: return "周四"
-            case 6: return "周五"
-            default: return "周六"
-            }
-        }()
-        return Self(monthLabel: "\(month)月", dayLabel: String(format: "%02d", day), weekdayLabel: weekday)
-    }
-}
-
 /// Official new dramas (today / 7d / 14d by online time), public upcoming reservation board, and signed-in reservation schedule.
 struct NewDramaCalendarView: View {
     @EnvironmentObject private var model: AppModel
+    /// 内嵌在「我的」页时不再自带滚动容器与返回按钮，内容直接接在页面里。
+    var embedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var account = AccountService.shared
     @ObservedObject private var local = LocalReservations.shared
     @StateObject private var loader = CatalogLoader()
-    @State private var tab: NewDramaCalendarTab = .today
-    @State private var genre = "short_play"
-    @State private var upcomingScope: UpcomingCalendarScope = .official
+    @State private var tab: NewDramaCalendarTab = .upcoming
+    @State private var genre = "comic_series"
+    @State private var upcomingScope: UpcomingCalendarScope = .mine
     @State private var upcomingEntries: [UpcomingRankEntry] = []
     @State private var upcomingPage = 0
     @State private var upcomingTotalPages = 0
@@ -58,12 +34,18 @@ struct NewDramaCalendarView: View {
     @State private var upcomingFailedPage = 1
     @State private var upcomingTask: Task<Void, Never>?
     @State private var reservationChange: ReservationChange?
-    private let genres = [("short_play", "短剧"), ("comic_series", "漫剧"), ("ai_series", "AI 剧")]
-    private let todayStamp = TodayCalendarStamp.current()
+    private let genres = [("comic_series", "漫剧"), ("ai_series", "AI 剧")]
 
-    init(showReservations: Bool = false) {
-        _tab = State(initialValue: showReservations ? .upcoming : .today)
-        _upcomingScope = State(initialValue: showReservations ? .mine : .official)
+    init(showReservations: Bool = false, embedded: Bool = false) {
+        self.embedded = embedded
+        _tab = State(initialValue: .upcoming)
+        _upcomingScope = State(initialValue: showReservations || embedded ? .mine : .official)
+    }
+
+    private var todayWeekdayLabel: String {
+        let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        let index = Calendar.current.component(.weekday, from: Date()) - 1
+        return names[max(0, min(6, index))]
     }
 
     private var schedule: [ReservationListing] {
@@ -76,118 +58,36 @@ struct NewDramaCalendarView: View {
         await deviceRefresh
     }
 
-    private var todayTabLabel: String {
-        genre == "short_play" ? "今日上新" : "近 7 天上新"
-    }
-
-    private func tabTitle(_ item: NewDramaCalendarTab) -> String {
-        item == .today ? todayTabLabel : item.rawValue
-    }
-
     var body: some View {
-        let theme = model.appearance
-        let stampShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        VStack(spacing: 0) {
-            EditorialHeroHeader(
-                onBack: { dismiss() },
-                center: {
-                    HStack(spacing: 10) {
-                        VStack(spacing: 0) {
-                            Text(todayStamp.monthLabel)
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(theme.dark ? theme.accent : .white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 1.5)
-                                .background(theme.dark ? theme.accent.opacity(0.12) : Color.white.opacity(0.24))
-                            Text(todayStamp.dayLabel)
-                                .font(.system(size: 13.5, weight: .black))
-                                .foregroundStyle(theme.dark ? theme.ink : .white)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        .frame(width: 36, height: 36)
-                        .background(theme.dark ? theme.surface : Color.white.opacity(0.14), in: stampShape)
-                        .clipShape(stampShape)
-                        .overlay(stampShape.stroke(theme.dark ? EditorialPalette.accentBorder(theme) : Color.white.opacity(0.28)))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("新剧上新日历")
-                                .font(.system(size: 17, weight: .black))
-                                .foregroundStyle(.white)
-                            Text("\(todayStamp.weekdayLabel)上新 · 热剧排期抢先看")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.78))
-                        }
-                    }
-                },
-                trailing: {
-                    if tab == .upcoming && upcomingScope == .mine {
-                        Button { Task { await refreshSchedule(manual: true) } } label: {
-                            EditorialHeroIcon(symbol: "arrow.clockwise", size: 15)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(local.refreshing || account.busy)
-                        .accessibilityLabel(local.refreshing ? "正在刷新排期" : "刷新排期")
-                    } else if tab == .upcoming {
-                        Button { loadUpcoming(page: 1, force: true) } label: {
-                            EditorialHeroIcon(symbol: "arrow.clockwise", size: 15)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(upcomingLoading)
-                        .accessibilityLabel("刷新官方预约榜")
-                    } else {
-                        Button { loadRecent(reset: true) } label: {
-                            EditorialHeroIcon(symbol: "arrow.clockwise", size: 15)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(loader.isLoading)
-                        .accessibilityLabel("刷新新剧")
-                    }
-                },
-                bottom: {
-                    EditorialSlidingPillBar(
-                        items: NewDramaCalendarTab.allCases,
-                        selection: $tab,
-                        title: tabTitle,
-                        style: .hero,
-                        equalWidth: true
-                    )
-                    .padding(.horizontal, 16)
+        Group {
+            if embedded {
+                VStack(spacing: 0) {
+                    heroHeader
+                    calendarBody
                 }
-            )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if tab != .upcoming {
-                        HStack(spacing: 8) {
-                            ForEach(genres, id: \.0) { value, title in
-                                EditorialTagChip(title: title, selected: genre == value) { genre = value }
+            } else {
+                VStack(spacing: 0) {
+                    heroHeader
+                    ScrollView {
+                        calendarBody
+                    }
+                    .refreshable {
+                        if tab == .upcoming {
+                            if upcomingScope == .official {
+                                loadUpcoming(page: 1, force: true)
+                            } else {
+                                await refreshSchedule(manual: true)
                             }
-                            Spacer(minLength: 0)
+                        } else {
+                            loadRecent(reset: true)
                         }
-                        recentGrid
-                    } else {
-                        upcomingContent
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 24)
-            }
-            .refreshable {
-                if tab == .upcoming {
-                    if upcomingScope == .official {
-                        loadUpcoming(page: 1, force: true)
-                    } else {
-                        await refreshSchedule(manual: true)
-                    }
-                } else {
-                    loadRecent(reset: true)
-                }
+                .background(model.appearance.background.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .secondaryPage()
             }
         }
-        .background(model.appearance.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .secondaryPage()
         .onDisappear { upcomingTask?.cancel() }
         .task(id: "\(tab.rawValue)-\(genre)-\(upcomingScope.rawValue)") {
             if tab == .upcoming {
@@ -203,16 +103,94 @@ struct NewDramaCalendarView: View {
         .reservationConfirmation($reservationChange, account: account)
     }
 
+    @ViewBuilder
+    private func headerRefreshLabel(_ text: String) -> some View {
+        RefreshBoxLabel(
+            title: text,
+            font: embedded ? .subheadline.weight(.semibold) : .system(size: 15, weight: .semibold),
+            minHeight: embedded ? 34 : 36
+        )
+    }
+
+
+    private var heroHeader: some View {
+        EditorialHeroHeader(
+            onBack: { dismiss() },
+            showsBack: !embedded,
+            showsBackground: !embedded,
+            horizontalPadding: embedded ? 0 : 16,
+            center: {
+                VStack(alignment: .center, spacing: 2) {
+                    Text("新剧上新")
+                        .font(.system(size: 17, weight: .black))
+                        .foregroundStyle(embedded ? model.appearance.ink : EditorialPalette.heroInk(model.appearance))
+                    Text("\(todayWeekdayLabel)上新 · 热剧排期抢先看")
+                        .font(.system(size: 11))
+                        .foregroundStyle(embedded ? model.appearance.muted : EditorialPalette.heroSubtleInk(model.appearance))
+                }
+            },
+            trailing: {
+                if tab == .upcoming && upcomingScope == .mine {
+                    Button { Task { await refreshSchedule(manual: true) } } label: {
+                        headerRefreshLabel("刷新")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(local.refreshing || account.busy)
+                    .accessibilityLabel(local.refreshing ? "正在刷新排期" : "刷新排期")
+                } else if tab == .upcoming {
+                    Button { loadUpcoming(page: 1, force: true) } label: {
+                        headerRefreshLabel("刷新")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(upcomingLoading)
+                    .accessibilityLabel("刷新官方预约榜")
+                } else {
+                    Button { loadRecent(reset: true) } label: {
+                        headerRefreshLabel("刷新")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(loader.isLoading)
+                    .accessibilityLabel("刷新新剧")
+                }
+            },
+            bottom: {
+                EditorialSlidingPillBar(
+                    items: NewDramaCalendarTab.allCases,
+                    selection: $tab,
+                    title: { $0.rawValue },
+                    style: .tag,
+                    equalWidth: true
+                )
+                .padding(.horizontal, embedded ? 0 : 16)
+            }
+        )
+    }
+
+    private var calendarBody: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if tab != .upcoming {
+                HStack(spacing: 8) {
+                    ForEach(genres, id: \.0) { value, title in
+                        EditorialTagChip(title: title, selected: genre == value) { genre = value }
+                    }
+                    Spacer(minLength: 0)
+                }
+                recentGrid
+            } else {
+                upcomingContent
+            }
+        }
+        .padding(.horizontal, embedded ? 0 : 16)
+        .padding(.top, 14)
+        .padding(.bottom, embedded ? 0 : 24)
+    }
+
     private func loadRecent(reset: Bool) {
         let selectedGenre = genre
-        let isTodayTab = tab == .today
-        let onlyToday = isTodayTab && selectedGenre == "short_play"
-        var filters: [String: String] = ["sort": "online_time"]
-        if !onlyToday {
-            filters["days"] = isTodayTab ? "days_7" : "days_14"
-        }
+        let days = tab == .today ? "days_7" : "days_14"
+        let filters: [String: String] = ["sort": "online_time", "days": days]
         loader.load(reset: reset) { offset in
-            try await DramaAPI.shared.browse(genre: selectedGenre, filters: filters, offset: offset, onlyToday: onlyToday)
+            try await DramaAPI.shared.browse(genre: selectedGenre, filters: filters, offset: offset, onlyToday: false)
         }
     }
 
@@ -254,8 +232,8 @@ struct NewDramaCalendarView: View {
         } else if loader.dramas.isEmpty {
             EmptyStateView(
                 symbol: "calendar",
-                title: tab == .today && genre == "short_play" ? "今日暂无上新短剧" : "暂无近期新剧",
-                message: tab == .today && genre == "short_play" ? "可以切换到「近 14 天」或稍后刷新查看。" : "可以切换分类或稍后刷新。"
+                title: "暂无近期新剧",
+                message: "可以切换分类或稍后刷新。"
             )
         } else {
             LazyVGrid(columns: threePosterColumns, spacing: 16) {
@@ -263,7 +241,7 @@ struct NewDramaCalendarView: View {
                     NavigationLink { DetailView(drama: drama) } label: {
                         EditorialPosterTile(
                             drama: drama,
-                            badge: tab == .today ? (genre == "short_play" ? "今日" : "新上") : nil
+                            badge: tab == .today ? "新上" : nil
                         )
                     }
                     .buttonStyle(.plain)
@@ -356,7 +334,7 @@ struct NewDramaCalendarView: View {
                         .foregroundStyle(highlighted ? .white : model.appearance.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 2.5)
-                        .background(highlighted ? model.appearance.accent : model.appearance.soft)
+                        .background(highlighted ? model.appearance.accent : model.appearance.fill)
                     Text(stamp.bottom)
                         .font(.system(size: 13, weight: .black))
                         .foregroundStyle(highlighted ? model.appearance.accent : model.appearance.ink)
@@ -402,7 +380,7 @@ struct NewDramaCalendarView: View {
                                     .foregroundStyle(model.appearance.muted)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2.5)
-                                    .background(model.appearance.soft, in: Capsule())
+                                    .background(model.appearance.fill, in: Capsule())
                             }
                         }
                     }
@@ -427,12 +405,14 @@ struct NewDramaCalendarView: View {
                                 reservationChange = reserved ? .removeLocal(entry.drama) : .local(work)
                             }
                         } label: {
+                            let actionShape = RoundedRectangle(cornerRadius: reserved ? AppButtonRadius.large : AppButtonRadius.regular, style: .continuous)
                             Text(reserved ? "取消预约" : (account.authenticated ? "预约" : "本机预约"))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(reserved ? model.appearance.muted : .white)
+                                .foregroundStyle(reserved ? model.appearance.accent : model.appearance.onAccent)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
-                                .background(reserved ? model.appearance.soft : model.appearance.accent, in: Capsule())
+                                .background(reserved ? Color.clear : model.appearance.accent, in: actionShape)
+                                .overlay(actionShape.stroke(reserved ? model.appearance.accent : Color.clear, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                         .disabled(account.authenticated ? account.busy : local.readFailed)
@@ -451,29 +431,16 @@ struct NewDramaCalendarView: View {
     }
 
     @ViewBuilder private var myUpcomingSchedule: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("本机预约上线提醒", isOn: Binding(get: { local.remindersEnabled }, set: { enabled in
-                Task { await local.setReminders(enabled) }
-            }))
-            .font(.subheadline.weight(.semibold))
-            .disabled(local.requestingPermission)
-            .tint(model.appearance.accent)
-            .accessibilityIdentifier("reservations.reminders")
-            Text("打开应用时检查排期，确认正片上线后通知一次。下拉可刷新全部排期。本机预约不会上传到账号。")
-                .font(.caption)
-                .foregroundStyle(model.appearance.muted)
-            if local.readFailed {
-                Button("重新读取本机预约") { Task { await local.refresh() } }
-            }
-            if !account.authenticated {
-                NavigationLink { AccountView() } label: {
-                    Text("登录后还可查看账号预约").font(.caption.weight(.medium))
+        if local.readFailed || !account.authenticated || local.refreshing {
+            VStack(alignment: .leading, spacing: 8) {
+                if local.readFailed {
+                    Button("重新读取本机预约") { Task { await local.refresh() } }
                 }
+                if local.refreshing { ProgressView("正在刷新排期…").font(.caption) }
             }
-            if local.refreshing { ProgressView("正在刷新排期…").font(.caption) }
+            .padding(14)
+            .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 14))
         }
-        .padding(14)
-        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 14))
 
         let rows = schedule
         let upcoming = rows.filter { !$0.item.online }.sorted {
@@ -508,7 +475,7 @@ struct NewDramaCalendarView: View {
                 if !online.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 6) {
-                            Circle().fill(Color.green).frame(width: 7, height: 7)
+                            Circle().fill(model.appearance.accent).frame(width: 7, height: 7)
                             Text("已上线预约作品").font(.subheadline.bold()).foregroundStyle(model.appearance.ink)
                             Text("\(online.count) 部").font(.caption).foregroundStyle(model.appearance.muted)
                         }
@@ -528,10 +495,10 @@ struct NewDramaCalendarView: View {
         return VStack(alignment: .leading, spacing: 4) {
             if item.canOpen {
                 NavigationLink { DetailView(drama: item.drama) } label: {
-                    EditorialPosterTile(drama: item.drama, badge: "已上线", badgeColor: .green, caption: "已上线 · 点击观看")
+                    EditorialPosterTile(drama: item.drama, badge: "已上线", badgeColor: model.appearance.accent, caption: "已上线 · 点击观看")
                 }.buttonStyle(.plain)
             } else if item.online {
-                EditorialPosterTile(drama: item.drama, badge: "已上线", badgeColor: .green, caption: "已上线")
+                EditorialPosterTile(drama: item.drama, badge: "已上线", badgeColor: model.appearance.accent, caption: "已上线")
             } else {
                 let label = releaseLabel(item.publishText, publishAtMs: item.publishAt ?? 0)
                 EditorialPosterTile(drama: item.drama, badge: "预约", caption: label.isEmpty ? "待公布上线时间" : label)

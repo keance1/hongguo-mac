@@ -5,80 +5,36 @@ struct LibraryView: View {
     var visit = 0
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
-    @Environment(\.scenePhase) private var phase
     @ObservedObject private var account = AccountService.shared
     @ObservedObject private var localReservations = LocalReservations.shared
     @AppStorage("libraryChannelOrder") private var savedOrder = ""
     @State private var section = LibraryChannel.order(UserDefaults.standard.string(forKey: "libraryChannelOrder") ?? "")[0]
     @State private var page: CGFloat?
     @State private var editing = false
-    @State private var ordering = false
     @State private var episodes: Drama?
-    @State private var removed: [FollowingEntry] = []
-    @State private var removalOwner: String?
-    @State private var accountSection: Int?
     private var owner: String? { account.historyOwner }
     private var channels: [LibraryChannel] { LibraryChannel.order(savedOrder) }
-    private var followsVisible: Bool { section == .overview || section == .following }
     private var colors: ThemeColors { model.appearance }
 
     var body: some View {
         VStack(spacing: 6) {
             header
-            if followsVisible, let message = model.follows.storageError ?? (model.following.isEmpty ? nil : model.followingRefreshError) {
-                HStack {
-                    Text(message).font(.footnote).foregroundStyle(colors.muted)
-                    Spacer()
-                    Button("重试") { Task { await model.refreshFollowing(force: true) } }.font(.footnote.bold())
-                }.padding(.horizontal, 16)
-            }
             pages
         }
         .appBackground(colors).navigationTitle("片单").tabRoot(colors)
         .onChange(of: visit) { _ in reset() }
-        .onChange(of: section) { _ in editing = false; removed = []; refresh() }
-        .onChange(of: owner) { _ in reset(); episodes = nil; accountSection = nil; refresh() }
-        .onChange(of: phase) { if $0 == .active && model.tabSelection.index == 2 { refresh() } }
-        .onAppear { refresh() }
+        .onChange(of: section) { _ in editing = false }
+        .onChange(of: owner) { _ in reset(); episodes = nil }
         .task(id: owner) { if owner != nil { await account.backfillPlaceholderFavoritesIfNeeded() } }
-        .sheet(isPresented: $ordering) {
-            ChannelOrderSheet(order: channels) { updated in
-                savedOrder = updated.map(\.rawValue).joined(separator: ",")
-                section = updated[0]
-                page = nil
-            }
-        }
         .sheet(item: $episodes) { LibraryEpisodeSheet(drama: $0) }
-        .navigationDestination(forItem: $accountSection) { AccountView(initialSection: $0) }
-        .overlay(alignment: .bottom) { undoBar }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             ChannelStrip(items: channels, selection: channelBinding, prefix: "library",
-                         badge: model.following.contains { $0.newEpisodeCount > 0 } ? .following : nil,
                          page: page, title: { $0.title })
             Spacer(minLength: 0)
-            if !editing {
-                if owner != nil {
-                    Menu {
-                        Button { ordering = true } label: { Label("频道排序", systemImage: "arrow.up.arrow.down") }
-                        Button { accountSection = 3 } label: { Label("点赞", systemImage: "heart") }
-                        Button { accountSection = 2 } label: { Label("预约", systemImage: "calendar") }
-                    } label: { Image(systemName: "ellipsis.circle").frame(width: 34, height: 44) }
-                        .accessibilityLabel("片单选项")
-                } else {
-                    Button { ordering = true } label: {
-                        Image(systemName: "arrow.up.arrow.down").font(.system(size: 17, weight: .semibold))
-                            .frame(width: 36, height: 44).contentShape(Rectangle())
-                    }.accessibilityLabel("频道排序").accessibilityIdentifier("library.sort")
-                }
-            }
-            if section == .following && !model.following.isEmpty {
-                Button(editing ? "完成" : "编辑") { editing.toggle(); removed = [] }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(editing ? colors.accent : colors.muted)
-                    .frame(minHeight: 44).accessibilityIdentifier("following.edit")
-            } else if section == .favorites || section == .history {
+            if section == .favorites || section == .history {
                 LibraryActions(favorites: section == .favorites, owner: owner, editing: $editing)
             }
         }
@@ -129,11 +85,6 @@ struct LibraryView: View {
             LibraryOverviewSection(history: model.visibleHistory, favorites: model.visibleFavorites, following: model.following,
                                    released: ReservationListing.playable(localReservations.entries, cloud: account.reservations, owner: owner),
                                    onChannel: { channelBinding.wrappedValue = $0 }, onEpisodes: { episodes = $0 })
-        case .following:
-            FollowingSection(history: model.visibleHistory, following: model.following, editing: $editing,
-                             refreshing: model.followingRefreshing,
-                             onRefresh: { await model.refreshFollowing(force: true) },
-                             onRemove: remove, onEpisodes: { episodes = $0 })
         case .favorites, .history:
             ScrollView {
                 LibraryGrid(favorites: channel == .favorites, owner: owner, editing: $editing)
@@ -142,102 +93,16 @@ struct LibraryView: View {
         }
     }
 
-    private func refresh() {
-        if followsVisible { Task { await model.refreshFollowing() } }
-    }
-
     private func reset() {
         editing = false
-        removed = []
         page = nil
         section = channels[0]
-    }
-
-    private func remove(_ ids: Set<String>) {
-        guard owner == model.follows.owner else { return }
-        let before = model.following.filter { ids.contains($0.id) }
-        model.follows.remove(ids)
-        if model.follows.storageError == nil {
-            removalOwner = owner
-            removed = before
-        }
-    }
-
-    @ViewBuilder private var undoBar: some View {
-        if !removed.isEmpty && owner == removalOwner {
-            HStack {
-                Text("已取消追更 \(removed.count) 部剧").foregroundStyle(colors.ink)
-                Spacer()
-                Button("撤销") {
-                    model.follows.restore(removed, owner: removalOwner)
-                    if model.follows.storageError == nil { removed = [] }
-                }.foregroundStyle(colors.accent)
-            }
-            .font(.subheadline.weight(.semibold)).padding(16)
-            .background(colors.surface, in: RoundedRectangle(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.12), radius: 8, y: 3).padding(16)
-            .task(id: removed) {
-                do { try await Task.sleep(nanoseconds: 5_000_000_000); removed = [] } catch {}
-            }
-        }
     }
 }
 
 private struct LibraryPagePosition: PreferenceKey {
     static let defaultValue: CGFloat? = nil
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
-}
-
-private struct ChannelOrderSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var model: AppModel
-    @State var order: [LibraryChannel]
-    let onSave: ([LibraryChannel]) -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(order) { channel in
-                        HStack {
-                            Text(channel.title).foregroundStyle(model.appearance.ink)
-                            Spacer()
-                            move(channel, by: -1)
-                            move(channel, by: 1)
-                        }.listRowBackground(model.appearance.surface)
-                    }
-                } footer: { Text("打开片单时，默认显示排在第一位的频道。") }
-            }
-            .scrollContentBackground(.hidden).background(model.appearance.background)
-            .navigationTitle("频道排序").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { onSave(order); dismiss() }.accessibilityIdentifier("library.sort.save")
-                }
-            }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-    }
-
-    private func move(_ item: LibraryChannel, by step: Int) -> some View {
-        let index = order.firstIndex(of: item) ?? 0
-        let next = index + step
-        return Button {
-            withAnimation { order.swapAt(index, next) }
-        } label: {
-            Image(systemName: step < 0 ? "arrow.up" : "arrow.down").frame(width: 40, height: 38)
-        }.buttonStyle(.borderless).disabled(!order.indices.contains(next))
-            .accessibilityLabel((step < 0 ? "上移" : "下移") + item.title)
-            .accessibilityIdentifier("library.sort.\(step < 0 ? "up" : "down").\(item.rawValue)")
-    }
-}
-
-/// Shared by 收藏 and sub-pages opened from 我的.
-struct LocalLibraryGrid: View {
-    let favorites: Bool
-    @Binding var editing: Bool
-    @ObservedObject private var account = AccountService.shared
-    var body: some View { LibraryGrid(favorites: favorites, owner: favorites ? account.historyOwner : nil, editing: $editing) }
 }
 
 private struct LibraryGrid: View {
@@ -299,14 +164,6 @@ private struct LibraryGrid: View {
     }
 }
 
-/// 管理 and 清空 for a list.
-struct LocalLibraryActions: View {
-    let favorites: Bool
-    @Binding var editing: Bool
-    @ObservedObject private var account = AccountService.shared
-    var body: some View { LibraryActions(favorites: favorites, owner: favorites ? account.historyOwner : nil, editing: $editing) }
-}
-
 private struct LibraryActions: View {
     let favorites: Bool
     let owner: String?
@@ -315,6 +172,7 @@ private struct LibraryActions: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var account = AccountService.shared
+    private var theme: ThemeColors { model.appearance }
     private var entries: [LibraryEntry] {
         if favorites { return owner == nil ? library.favorites : model.visibleFavorites }
         return library.visibleHistory(owner: owner, cloud: account.history)
@@ -322,9 +180,23 @@ private struct LibraryActions: View {
     private var canClearAll: Bool { !favorites || owner == nil }
 
     var body: some View {
-        HStack(spacing: 12) {
-            if editing && canClearAll && !entries.isEmpty { Button("清空", role: .destructive) { confirmClear = true }.font(.subheadline.weight(.semibold)) }
-            if !entries.isEmpty { Button(editing ? "完成" : "管理") { editing.toggle() }.font(.subheadline.weight(.semibold)).tint(model.appearance.accent) }
+        HStack(spacing: 8) {
+            if editing && canClearAll && !entries.isEmpty {
+                Button("清空", role: .destructive) { confirmClear = true }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.red)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .buttonStyle(.plain)
+            }
+            if !entries.isEmpty {
+                Button(editing ? "完成" : "管理") { editing.toggle() }
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(theme.accent)
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: 34)
+                    .buttonStyle(.plain)
+            }
         }
         .alert(favorites ? "清空全部收藏？" : "从本机清空观看历史？", isPresented: $confirmClear) { Button("确认清空", role: .destructive) { if favorites { library.clearFavorites() } else { library.clearVisibleHistory(entries, owner: owner) }; editing = false }; Button("取消", role: .cancel) {} } message: { Text(favorites ? "将移除当前全部收藏，观看历史会保留。" : "仅影响这台设备，账号云端历史将保留。") }
     }
@@ -334,6 +206,7 @@ private struct LibraryActions: View {
 /// A signed-in account's history comes first unless the entry was about this device's records.
 struct PlayHistoryView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var account = AccountService.shared
     @State private var showLocal: Bool
     @State private var editing = false
@@ -342,44 +215,65 @@ struct PlayHistoryView: View {
     init(startLocal: Bool = false) { _showLocal = State(initialValue: startLocal) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        VStack(spacing: 0) {
+            EditorialHeroHeader(onBack: { dismiss() }, center: {
+                Text("播放历史")
+                    .font(.system(size: 17, weight: .black))
+                    .foregroundStyle(EditorialPalette.heroInk(model.appearance))
+            }, trailing: {
+                LibraryActions(favorites: false, owner: showsAccount ? account.historyOwner : nil, editing: $editing)
+            }, bottom: {
                 if account.authenticated {
-                    Picker("历史来源", selection: $showLocal) { Text("全部").tag(false); Text("本机").tag(true) }.pickerStyle(.segmented)
+                    EditorialSlidingPillBar(items: [false, true], selection: $showLocal,
+                                            title: { $0 ? "本机" : "全部" },
+                                            style: .hero, equalWidth: true)
+                        .padding(.horizontal, 16)
                 }
-                LibraryGrid(favorites: false, owner: showsAccount ? account.historyOwner : nil, editing: $editing)
-            }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
+            })
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    LibraryGrid(favorites: false, owner: showsAccount ? account.historyOwner : nil, editing: $editing)
+                }.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 20)
+            }
         }
-        .appBackground(model.appearance).navigationTitle("播放历史").navigationBarTitleDisplayMode(.inline).secondaryPage()
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { LibraryActions(favorites: false, owner: showsAccount ? account.historyOwner : nil, editing: $editing) } }
+        .appBackground(model.appearance).toolbar(.hidden, for: .navigationBar).secondaryPage()
         .onChange(of: showsAccount) { _ in editing = false }
     }
 }
 
 struct FavoritesView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var account = AccountService.shared
     @State private var editing = false
 
     var body: some View {
-        ScrollView {
-            LibraryGrid(favorites: true, owner: account.historyOwner, editing: $editing).padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
-        }
-        .refreshable { if account.authenticated { await account.refresh() } }
-        .appBackground(model.appearance).navigationTitle("我的收藏").navigationBarTitleDisplayMode(.inline).secondaryPage()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 12) {
+        VStack(spacing: 0) {
+            EditorialHeroHeader(onBack: { dismiss() }, center: {
+                Text("我的收藏")
+                    .font(.system(size: 17, weight: .black))
+                    .foregroundStyle(EditorialPalette.heroInk(model.appearance))
+            }, trailing: {
+                HStack(spacing: 8) {
                     if account.authenticated {
                         Button { Task { await account.refresh() } } label: {
-                            Image(systemName: "arrow.clockwise")
+                            RefreshBoxLabel(font: .system(size: 15, weight: .semibold))
                         }
+                        .buttonStyle(.plain)
                         .disabled(account.busy)
                         .accessibilityLabel("刷新云端收藏")
                     }
                     LibraryActions(favorites: true, owner: account.historyOwner, editing: $editing)
                 }
+            }, bottom: {
+                EmptyView()
+            })
+            ScrollView {
+                LibraryGrid(favorites: true, owner: account.historyOwner, editing: $editing)
+                    .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 20)
             }
         }
+        .refreshable { if account.authenticated { await account.refresh() } }
+        .appBackground(model.appearance).toolbar(.hidden, for: .navigationBar).secondaryPage()
     }
 }

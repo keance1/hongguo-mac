@@ -38,6 +38,7 @@ extension HomeChannel {
         case .recommendation: "16"
         case .liveAction: "39"
         case .comic: "36"
+        case .ai: "ai_series"
         }
     }
 }
@@ -192,7 +193,6 @@ enum GuessFeed {
     static let cellPath = "/reading/bookapi/bookmall/cell/change/v1/"
     static let reportStatPath = "/reading/distribution/recommend_stat/report/v1/"
     static let signedVersionCode = "74332", signedVersionName = "7.4.3.32"
-    static let signedUserAgent = PlaybackRequestProfile.mobileUserAgent
     /// Matches RecommendationHistory.limit (540); automatically shrinks to 240 on HTTP 414/400.
     static let filterLimit = 540
     static let fallbackFilterLimit = 240

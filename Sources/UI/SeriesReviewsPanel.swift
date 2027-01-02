@@ -65,8 +65,15 @@ struct SeriesReviewsPanel: View {
                     Text(title).font(.caption).lineLimit(1).foregroundStyle(theme.muted)
                 }
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                    .accessibilityLabel("关闭剧评")
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭剧评")
             }
             if reviews.total != nil || reviews.averageScore != nil {
                 HStack {
@@ -141,7 +148,7 @@ struct SeriesReviewStats: View {
     var body: some View {
         let cardSurface = theme.surface.opacity(theme.dark ? 0.78 : 0.88)
         let cardBorder = theme.dark ? Color.white.opacity(0.11) : theme.ink.opacity(0.08)
-        let starTint = theme.dark ? Color(hex: 0xF5B841) : Color(hex: 0xD68910)
+        let starTint = theme.accent
 
         VStack(alignment: .leading, spacing: 7) {
             if !heatValue.isEmpty || !favoriteValue.isEmpty {
@@ -192,12 +199,12 @@ struct SeriesReviewStats: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .background(theme.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(theme.accent.opacity(0.28), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                        .stroke(theme.accent, lineWidth: 1)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("detail.reviews")

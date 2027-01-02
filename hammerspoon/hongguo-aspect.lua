@@ -1,16 +1,23 @@
 -- 有个果：窗口按视频真实画面比例贴合
 -- 桥接：app 写 /tmp/hongguo-player.txt → "宽 高 active"；读文件 <0.1ms（defaults 8ms / AX 轮询会拖死 eventtap）
--- 规则：仅播放页贴 · 只缩不放大 · 横向居中到所在屏、y 留原位 · 停稳 0.5s 复贴 · 同剧比例不变不动
+-- 规则：仅沉浸播放页贴 · 手动调整窗口按改动的维度等比贴合（只改宽以宽为准、只改高以高为准、宽高都改以宽为主），进入时只缩不放大 · 仅"进入沉浸"或"用户调整窗口大小"时允许自动居中一次（开关关则不居中） · 纯移动窗口不动 · 同剧比例不变不动
 local M = {}
-local perf = require("modules.perf")
+local okPerf, modPerf = pcall(require, "modules.perf")
+local perf = okPerf and modPerf or { wrap = function(_, fn) return fn end }
 
 local APP_ID = "com.ooiua.hongguo.ios"
 local STATE_FILE = "/tmp/hongguo-player.txt"
+-- 退出沉浸播放：app 写这个文件请求一次性恢复 16:9（推荐页/传统模式不写、也不贴合）
+local RESET_FILE = "/tmp/hongguo-window-reset.txt"
+-- 自动居中开关（app 设置页写入）："1" 开 / "0" 关
+local AUTOCENTER_FILE = "/tmp/hongguo-autocenter.txt"
+-- 自动贴合开关（app 设置页写入）："1" 开 / "0" 关；读不到按开处理
+local AUTOFIT_FILE = "/tmp/hongguo-autofit.txt"
 local PAD = 12
-local MIN_W, MIN_H = 500, 320 -- 实测 setSize 下限（400 钳到 500，300 钳到 310）
+local MIN_W, MIN_H = 300, 300 -- 兜底最小尺寸，与 app 侧最小尺寸一致
 local TOL = 0.01              -- 比例差 <1% 视为已对齐
 local DEBOUNCE = 0.5          -- 窗口停稳多久后复贴
-local RETRY_GAP = 5           -- 同一目标重复尝试的最小间隔
+local RETRY_GAP = 1.5         -- 同一目标重复尝试的最小间隔
 local TICK = 0.15             -- 单定时器 tick：poll / watch 各每 2 tick 一次（0.3s）
 local WIN_TTL = 2             -- 窗口对象缓存时长，避免每 tick 跨进程取窗口
 local ZOOM_LINEAR = math.sqrt(1.2)
@@ -18,10 +25,15 @@ local ZOOM_LINEAR = math.sqrt(1.2)
 local lastFrame = nil   -- ⌥⌘R 还原目标
 local autoOn = true
 local lastSig, lastRatio
-local lastSeenFrame, settledFrame
-local pendingSince = 0
+local lastSeenFrame, pendingSince = 0, 0
 local lastTarget, lastTargetAt = nil, 0
+local lastReset = nil
 local winCache, winCacheAt = nil, 0
+local inSession = false     -- 是否已进入沉浸播放会话
+local centerPending = false -- 进入沉浸后首次贴合允许居中一次
+local sawResize = false     -- 用户调整了窗口大小（非移动）
+local resizeBase = nil      -- 本次拖动的起始帧，用于判断改的是宽还是高
+local lastApplied = nil     -- 本模块 setFrame 的目标尺寸，用于区分用户缩放
 
 local function readState()
     local f = io.open(STATE_FILE, "r")
@@ -41,11 +53,26 @@ local function activeState()
     if vw and active then return vw, vh end
 end
 
+-- 设置窗口是独立场景，标题固定为「设置」，不参与贴合/居中
+local SETTINGS_TITLE = "设置"
+
+local function isSettingsWindow(win)
+    if not win then return false end
+    local ok, t = pcall(function() return win:title() end)
+    return ok and t == SETTINGS_TITLE
+end
+
 local function hongguoWindow()
     local now = hs.timer.secondsSinceEpoch()
     if winCache and now - winCacheAt < WIN_TTL then return winCache end
     local app = hs.application.get(APP_ID)
     local win = app and (app:mainWindow() or app:focusedWindow())
+    if isSettingsWindow(win) then
+        win = nil
+        for _, w in ipairs(app:allWindows()) do
+            if not isSettingsWindow(w) then win = w; break end
+        end
+    end
     winCache, winCacheAt = win, now
     return win
 end
@@ -65,12 +92,26 @@ local function screenArea(win, f)
     return win:screen():frame()
 end
 
--- 只缩不放大：以当前窗口为上限取最大等比尺寸；撞物理最小尺寸时反推另一边
-local function fitSize(win, old, vw, vh)
+-- 尺寸基准：带拖动起始帧 base 时按改动的维度贴合——只改宽按宽、只改高按高、宽高都改以宽为主；
+-- 无 base（进入沉浸 / 切换比例 / 手动贴合）时只缩不放大；撞最小尺寸反推另一边
+local function fitSize(win, old, vw, vh, base)
     local area = screenArea(win, old)
     local r = vw / vh
-    local w = math.min(old.w, old.h * r)
-    local h = w / r
+    local w, h
+    if base and (old.w ~= base.w or old.h ~= base.h) then
+        local dw = math.abs(old.w - base.w)
+        local dh = math.abs(old.h - base.h)
+        if dh > 0 and dw == 0 then
+            h = old.h
+            w = h * r
+        else
+            w = old.w
+            h = w / r
+        end
+    else
+        w = math.min(old.w, old.h * r)
+        h = w / r
+    end
     if w < MIN_W then w = MIN_W; h = w / r end
     if h < MIN_H then h = MIN_H; w = h * r end
     local maxW, maxH = area.w - PAD * 2, area.h - PAD * 2
@@ -81,14 +122,37 @@ local function fitSize(win, old, vw, vh)
     return math.floor(w), math.floor(h)
 end
 
--- 横向居中到窗口所在屏，y 留在原位（越界才收回来）
-local function place(win, old, w, h)
+-- 自动居中开关：读不到按关处理（保持旧的 y 原位行为）
+local function autoCenterOn()
+    local f = io.open(AUTOCENTER_FILE, "r")
+    if not f then return false end
+    local line = f:read("*l")
+    f:close()
+    return line == "1"
+end
+
+-- 自动贴合开关：读不到按开处理
+local function autoFitOn()
+    local f = io.open(AUTOFIT_FILE, "r")
+    if not f then return true end
+    local line = f:read("*l")
+    f:close()
+    return line ~= "0"
+end
+
+-- opts.center=true：水平+垂直居中（自动居中开关打开且本次触发允许时）
+-- 默认：保持原位置（x、y 仅做屏幕边界收拢），不居中；退出沉浸恢复 16:9 也走默认，不触发居中
+local function place(win, old, w, h, opts)
+    opts = opts or {}
     local area = screenArea(win, old)
-    return {
-        x = math.floor(area.x + (area.w - w) / 2),
-        y = math.max(area.y + PAD, math.min(old.y, area.y + area.h - h - PAD)),
-        w = w, h = h,
-    }
+    local cx = math.floor(area.x + (area.w - w) / 2)
+    local cy = math.floor(area.y + (area.h - h) / 2)
+    local x = math.max(area.x + PAD, math.min(old.x, area.x + area.w - w - PAD))
+    local y = math.max(area.y + PAD, math.min(old.y, area.y + area.h - h - PAD))
+    if opts.center then
+        x, y = cx, cy
+    end
+    return { x = x, y = y, w = w, h = h }
 end
 
 local function sameFrame(a, b)
@@ -100,14 +164,33 @@ local function aligned(frame, vw, vh)
     return math.abs(frame.w / frame.h - want) / want < TOL
 end
 
--- 所有触发源共用的贴合入口
-local function fit(win, vw, vh, remember)
+-- 所有触发源共用的贴合入口；allowCenter 仅在进入沉浸 / 用户调整大小时为 true
+local function fit(win, vw, vh, remember, allowCenter, base)
     local current = frameOf(win)
     if not current then return end
-    if aligned(current, vw, vh) then return end
+    local centerNow = allowCenter and autoCenterOn()
+    if aligned(current, vw, vh) then
+        -- 已对齐：不缩放；仅在本次允许且开关打开时居中一次
+        if not centerNow then return end
+        local target = place(win, current, current.w, current.h, { center = true })
+        if sameFrame(current, target) then return end
+        lastApplied = { w = target.w, h = target.h }
+        win:setFrame(target, 0.16)
+        return
+    end
 
-    local w, h = fitSize(win, current, vw, vh)
-    local target = place(win, current, w, h)
+    if not autoFitOn() then
+        -- 自动贴合关闭：只保留可选的居中，不改变窗口尺寸和比例
+        if not centerNow then return end
+        local target = place(win, current, current.w, current.h, { center = true })
+        if sameFrame(current, target) then return end
+        lastApplied = { w = target.w, h = target.h }
+        win:setFrame(target, 0.16)
+        return
+    end
+
+    local w, h = fitSize(win, current, vw, vh, base)
+    local target = place(win, current, w, h, { center = centerNow })
     if sameFrame(current, target) then return end
 
     local now = hs.timer.secondsSinceEpoch()
@@ -115,6 +198,7 @@ local function fit(win, vw, vh, remember)
     lastTarget, lastTargetAt = target, now
 
     if remember then lastFrame = { id = win:id(), frame = current } end
+    lastApplied = { w = target.w, h = target.h }
     win:setFrame(target, 0.16)
 end
 
@@ -134,7 +218,8 @@ local function fitNow(silent)
     if not old then return end
     lastFrame = { id = win:id(), frame = old }
     local w, h = fitSize(win, old, vw, vh)
-    local target = place(win, old, w, h)
+    local target = place(win, old, w, h, { center = autoCenterOn() })
+    lastApplied = { w = target.w, h = target.h }
     win:setFrame(target, 0.16)
     return target
 end
@@ -150,27 +235,85 @@ local function restore()
     lastFrame = nil
 end
 
--- ① 进播放页 / 比例变化才贴（同剧切集比例不变不动）
+-- 一次性恢复默认 16:9：只在请求变化时执行，恢复后不再自动贴合
+local function handleReset()
+    local f = io.open(RESET_FILE, "r")
+    if not f then return end
+    local req = f:read("*l")
+    f:close()
+    if not req or req == lastReset then return end
+    lastReset = req
+    local ww, hh = req:match("^(%d+) (%d+)")
+    if not ww then return end
+    local win = hongguoWindow()
+    if not win then return end
+    local current = frameOf(win)
+    if not current then return end
+    local w, h = tonumber(ww), tonumber(hh)
+    if aligned(current, w, h) then return end
+    -- 以当前（沉浸模式）窗口高度的 2/3 为新高度，按 16:9 推宽度；保持原位置，不居中
+    local r = w / h
+    local nh = math.floor(current.h * 2 / 3)
+    local nw = math.floor(nh * r)
+    if nw < MIN_W then nw = MIN_W; nh = math.floor(nw / r) end
+    if nh < MIN_H then nh = MIN_H; nw = math.floor(nh * r) end
+    local area = screenArea(win, current)
+    local maxW, maxH = area.w - PAD * 2, area.h - PAD * 2
+    if nw > maxW or nh > maxH then
+        local sc = math.min(maxW / nw, maxH / nh)
+        nw, nh = math.floor(nw * sc), math.floor(nh * sc)
+    end
+    local target = place(win, current, nw, nh)
+    lastTarget, lastTargetAt = nil, 0
+    lastSig, lastRatio = nil, nil
+    lastApplied = { w = target.w, h = target.h }
+    win:setFrame(target, 0.16)
+end
+
+-- ① 进入沉浸 / 比例变化才贴；进入时允许自动居中一次
 local function poll()
+    handleReset()
     local vw, vh = activeState()
-    if not vw then lastSig = nil; return end
+    if not vw or vw <= 0 or vh <= 0 then
+        inSession, centerPending = false, false
+        lastSig, lastRatio = nil, nil
+        lastSeenFrame, sawResize, resizeBase = nil, false, nil
+        return
+    end
+    if not inSession then
+        -- 从推荐页进入沉浸播放页：重置状态，本次允许居中和贴合一次
+        inSession = true
+        centerPending = true
+        lastSig, lastRatio = nil, nil
+        lastTarget, lastSeenFrame, sawResize, resizeBase = nil, nil, false, nil
+    end
     local sig = vw .. "x" .. vh
     if sig == lastSig then return end
     local win = hongguoWindow()
     if not win then return end
     lastSig = sig
     local ratio = string.format("%.4f", vw / vh)
-    if ratio == lastRatio then return end
+    if ratio == lastRatio then
+        -- 同比例：仅进入时要贴/居中一次
+        if centerPending then
+            fit(win, vw, vh, true, true)
+            centerPending = false
+        end
+        return
+    end
     lastRatio = ratio
-    lastTarget, settledFrame = nil, nil -- 新比例：允许重新尝试
-    fit(win, vw, vh, true)
+    lastTarget = nil -- 新比例：允许重新尝试
+    local allowCenter = centerPending
+    centerPending = false
+    fit(win, vw, vh, true, allowCenter)
 end
 
--- ② 手动拖完窗口，停稳 0.5s 后复贴
+-- ② 只在用户调整窗口大小后停稳 0.5s 才复贴并允许居中一次；纯移动窗口不干预
 local function watch()
     if not autoOn then return end
+    if not inSession then return end
     local vw, vh = activeState()
-    if not vw then lastSeenFrame, settledFrame = nil, nil; return end
+    if not vw then lastSeenFrame, sawResize, resizeBase = nil, false, nil; return end
     local win = hongguoWindow()
     if not win then lastSeenFrame = nil; return end
     local now = hs.timer.secondsSinceEpoch()
@@ -178,16 +321,24 @@ local function watch()
     if not f then lastSeenFrame = nil; return end
 
     if not lastSeenFrame or not sameFrame(f, lastSeenFrame) then
+        if lastSeenFrame and (f.w ~= lastSeenFrame.w or f.h ~= lastSeenFrame.h) then
+            -- 本模块自己 setFrame 造成的尺寸变化不算用户调整
+            local isSelf = lastApplied and lastApplied.w == f.w and lastApplied.h == f.h
+            if not isSelf then
+                if not sawResize then resizeBase = lastSeenFrame end
+                sawResize = true
+            end
+        end
         lastSeenFrame, pendingSince = f, now
         return
     end
     if now - pendingSince < DEBOUNCE then return end
-    -- 已停稳且已对齐才跳过；停稳但未对齐（上次 setFrame 未生效）允许重试（fit 内有 5s 间隔）
-    if settledFrame and sameFrame(f, settledFrame) and aligned(f, vw, vh) then return end
-    settledFrame = f
+    if not sawResize then return end
+    sawResize = false
+    local base = resizeBase
+    resizeBase = nil
     if win:isFullScreen() then return end
-
-    fit(win, vw, vh, true)
+    fit(win, vw, vh, true, true, base)
 end
 
 -- ⌘⇧Y / ⌘⇧X：面积 ×1.2 / ÷1.2，仅本 app 前台时生效

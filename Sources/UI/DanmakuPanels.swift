@@ -3,30 +3,22 @@
 // player's bottom bar and the upgraded two-tab settings sheet (style + blocklist).
 import SwiftUI
 
-/// 弹幕开关与设置的图标入口，尺寸贴在倍速左边，横竖屏一致。
-struct DanmakuControl: View {
+/// 弹幕开关图标按钮；与播放控制层其他按钮保持同一尺寸，间距由外层自适应布局分配。
+struct DanmakuToggleButton: View {
+    @EnvironmentObject private var model: AppModel
     let enabled: Bool
     let onToggle: () -> Void
-    let onSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onToggle) {
-                DanmakuGlyph(enabled: enabled, tint: enabled ? Color(hex: 0xF08058) : .white.opacity(0.6))
-                    .frame(width: 34, height: 44)
-                    .background(enabled ? Color(hex: 0xF08058).opacity(0.22) : .white.opacity(0.10),
-                                in: RoundedRectangle(cornerRadius: 9))
-            }
-            .accessibilityLabel(enabled ? "关闭弹幕" : "开启弹幕")
-            .accessibilityIdentifier("player.danmaku")
-            Button(action: onSettings) {
-                DanmakuGlyph(enabled: true, tint: .white.opacity(0.82), settings: true)
-                    .frame(width: 34, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("弹幕设置")
-            .accessibilityIdentifier("player.danmakuSettings")
-        }.buttonStyle(.plain)
+        Button(action: onToggle) {
+            DanmakuGlyph(enabled: enabled, tint: enabled ? model.appearance.accent : PlayerPanelSkin.muted(dark: model.isDark))
+                .frame(width: 17, height: 28)
+                .padding(.horizontal, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(enabled ? "关闭弹幕" : "开启弹幕")
+        .accessibilityIdentifier("player.danmaku")
     }
 }
 
@@ -35,8 +27,6 @@ private enum DanmakuPanelTab: Hashable {
     case blocklist
 }
 
-private let danmakuAccent = Color(hex: 0xF08058)
-private let danmakuAccentGlow = Color(hex: 0xFF8659)
 private let coverageVisualFractions: [CGFloat] = [0.22, 0.34, 0.46, 0.60, 1.0]
 
 /// 弹幕设置在窄屏和横屏时也可以滚动访问。
@@ -46,7 +36,6 @@ struct DanmakuSettingsPanel: View {
     @State private var activeTab: DanmakuPanelTab = .style
     @State private var blockInput = ""
     @State private var contentWidth: CGFloat = 340
-    @Namespace private var tabNamespace
     private var settings: DanmakuSettings { model.danmaku }
 
     var body: some View {
@@ -65,6 +54,42 @@ struct DanmakuSettingsPanel: View {
 
     private var options: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // 两个开关单独子卡片，行距缩到约 0.3 倍（12 → 4）
+            VStack(spacing: 4) {
+                HStack(spacing: 12) {
+                    Text("弹幕开关")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
+                    Spacer(minLength: 8)
+                    Toggle("弹幕开关", isOn: Binding(get: { settings.enabled }, set: { model.setDanmaku(settings.copy(enabled: $0)) }))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .tint(model.appearance.accent)
+                        .fixedSize()
+                        .switchTrailingAligned()
+                }
+                .frame(maxWidth: .infinity)
+                HStack(spacing: 12) {
+                    Text("合并相同弹幕")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
+                    Spacer(minLength: 8)
+                    Toggle("合并相同弹幕", isOn: $model.danmaku.mergeDuplicates)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .fixedSize()
+                        .switchTrailingAligned()
+                        .tint(model.appearance.accent)
+                        .accessibilityHint("3 秒内相同的弹幕只显示一次，并标注条数")
+                        .accessibilityIdentifier("player.danmakuMerge")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(PlayerPanelSkin.hairline(model.appearance.accent, dark: model.isDark), lineWidth: 1))
             headerBar
             Group {
                 switch activeTab {
@@ -76,8 +101,8 @@ struct DanmakuSettingsPanel: View {
             }
             .animation(.easeInOut(duration: 0.16), value: activeTab)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(
             GeometryReader { proxy in
                 Color.clear
@@ -93,39 +118,31 @@ struct DanmakuSettingsPanel: View {
     private var headerBar: some View {
         let blockLabel = settings.blockedWords.isEmpty ? "屏蔽词" : "屏蔽词 \(settings.blockedWords.count)"
         return HStack(spacing: 8) {
-            HStack(spacing: 2) {
+            HStack(spacing: 10) {
                 headerTabButton(title: "显示样式", tab: .style, identifier: "player.danmakuTabStyle")
                 headerTabButton(title: blockLabel, tab: .blocklist, identifier: "player.danmakuTabBlock")
             }
-            .padding(3)
-            .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1))
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 6) {
-                Button {
-                    // 只重置显示参数，开关状态和屏蔽词列表保持用户当前的选择。
-                    model.setDanmaku(DanmakuSettings(enabled: settings.enabled, mergeDuplicates: settings.mergeDuplicates,
-                                                    blockedWords: settings.blockedWords))
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("恢复弹幕默认设置")
-                .accessibilityIdentifier("player.danmakuReset")
-
-                Toggle("", isOn: Binding(get: { settings.enabled }, set: { model.setDanmaku(settings.copy(enabled: $0)) }))
-                    .labelsHidden()
-                    .tint(danmakuAccent)
-                    .fixedSize()
-                    .scaleEffect(0.84)
+            Button {
+                // 只重置显示参数，开关状态和屏蔽词列表保持用户当前的选择。
+                model.setDanmaku(DanmakuSettings(enabled: settings.enabled, mergeDuplicates: settings.mergeDuplicates,
+                                                blockedWords: settings.blockedWords))
+            } label: {
+                let resetShape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+                Text("重置")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(model.appearance.accent)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Color.clear, in: resetShape)
+                    .overlay(resetShape.stroke(model.appearance.accent, lineWidth: 1))
+                    .contentShape(resetShape)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("恢复弹幕默认设置")
+            .accessibilityIdentifier("player.danmakuReset")
         }
     }
 
@@ -136,19 +153,16 @@ struct DanmakuSettingsPanel: View {
                 activeTab = tab
             }
         } label: {
+            let tabShape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
             Text(title)
                 .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? .white : .white.opacity(0.58))
+                .foregroundStyle(active ? model.appearance.onAccent : model.appearance.accent)
                 .lineLimit(1)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)
-                .background {
-                    if active {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(danmakuAccent.opacity(0.92))
-                            .matchedGeometryEffect(id: "danmakuHeaderPill", in: tabNamespace)
-                    }
-                }
+                .background(active ? model.appearance.accent : Color.clear, in: tabShape)
+                .overlay(tabShape.stroke(active ? Color.clear : model.appearance.accent, lineWidth: 1))
+                .contentShape(tabShape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -158,12 +172,6 @@ struct DanmakuSettingsPanel: View {
     private var styleTab: some View {
         let enabled = settings.enabled
         return VStack(alignment: .leading, spacing: 12) {
-            Toggle("合并相同弹幕", isOn: $model.danmaku.mergeDuplicates)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white)
-                .tint(danmakuAccent)
-                .accessibilityHint("3 秒内相同的弹幕只显示一次，并标注条数")
-                .accessibilityIdentifier("player.danmakuMerge")
             DanmakuCoveragePicker(selected: settings.coverage, enabled: enabled) {
                 model.setDanmaku(settings.copy(coverage: $0))
             }
@@ -172,7 +180,7 @@ struct DanmakuSettingsPanel: View {
                 DanmakuSliderRow(label: "字体大小", labels: DanmakuPrefs.fontLabels, selected: settings.font, enabled: enabled) {
                     model.setDanmaku(settings.copy(font: $0))
                 }
-                Divider().overlay(Color.white.opacity(0.06))
+                Divider().overlay(PlayerPanelSkin.hairline(model.appearance.accent, dark: model.isDark))
                 DanmakuSliderRow(
                     label: "不透明度",
                     labels: DanmakuPrefs.opacityLabels,
@@ -181,15 +189,13 @@ struct DanmakuSettingsPanel: View {
                 ) {
                     model.setDanmaku(settings.copy(opacity: DanmakuPrefs.opacitySteps[$0]))
                 }
-                Divider().overlay(Color.white.opacity(0.06))
+                Divider().overlay(PlayerPanelSkin.hairline(model.appearance.accent, dark: model.isDark))
                 DanmakuSliderRow(label: "移动速度", labels: DanmakuPrefs.speedLabels, selected: settings.speed, enabled: enabled) {
                     model.setDanmaku(settings.copy(speed: $0))
                 }
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 9)
-            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
 
             if contentWidth >= 306 {
                 let spacing: CGFloat = 10
@@ -250,8 +256,8 @@ struct DanmakuSettingsPanel: View {
             HStack(spacing: 8) {
                 TextField("输入关键词（逗号分隔可批量添加）", text: $blockInput)
                     .font(.system(size: 13))
-                    .foregroundStyle(.white)
-                    .tint(danmakuAccent)
+                    .foregroundStyle(PlayerPanelSkin.ink(dark: model.isDark))
+                    .tint(model.appearance.accent)
                     .submitLabel(.done)
                     .onSubmit(addBlockedWords)
                     .onChange(of: blockInput) { value in
@@ -262,11 +268,11 @@ struct DanmakuSettingsPanel: View {
                 Button(action: addBlockedWords) {
                     Text("添加")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(canAdd ? .white : .white.opacity(0.38))
-                        .padding(.horizontal, 13)
-                        .frame(height: 32)
-                        .background(canAdd ? danmakuAccent : Color.white.opacity(0.10),
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .foregroundStyle(canAdd ? model.appearance.onAccent : PlayerPanelSkin.muted(dark: model.isDark))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(canAdd ? model.appearance.accent : model.appearance.soft,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(!canAdd)
@@ -276,20 +282,18 @@ struct DanmakuSettingsPanel: View {
             .padding(.leading, 12)
             .padding(.trailing, 4)
             .padding(.vertical, 4)
-            .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
             HStack {
                 HStack(spacing: 6) {
                     Text("已添加屏蔽词")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(settings.enabled ? 0.76 : 0.46))
+                        .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: settings.enabled ? 0.76 : 0.46))
                     Text("\(words.count)/\(DanmakuPrefs.maxBlockedWords)")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.62))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.09), in: Capsule())
+                        .background(PlayerPanelSkin.control(model.appearance.accent, dark: model.isDark), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 Spacer()
                 if !words.isEmpty {
@@ -297,7 +301,7 @@ struct DanmakuSettingsPanel: View {
                         model.setDanmaku(settings.copy(blockedWords: []))
                     }
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(danmakuAccentGlow.opacity(0.9))
+                    .foregroundStyle(model.appearance.accent)
                     .buttonStyle(.plain)
                     .accessibilityLabel("清空弹幕屏蔽词")
                     .accessibilityIdentifier("player.danmakuBlockClear")
@@ -307,13 +311,11 @@ struct DanmakuSettingsPanel: View {
             if words.isEmpty {
                 Text("包含屏蔽词的弹幕会自动隐藏，不区分大小写，最多支持 \(DanmakuPrefs.maxBlockedWords) 条。")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(PlayerPanelSkin.muted(dark: model.isDark))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 18)
-                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
             } else {
                 WrapFlowLayout(spacing: 7) {
                     ForEach(words, id: \.self) { word in
@@ -323,17 +325,18 @@ struct DanmakuSettingsPanel: View {
                             HStack(spacing: 5) {
                                 Text(word)
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.white.opacity(0.9))
+                                    .foregroundStyle(model.appearance.accent)
                                     .lineLimit(1)
                                 Image(systemName: "xmark")
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white.opacity(0.56))
+                                    .foregroundStyle(model.appearance.accent)
                             }
                             .padding(.leading, 11)
                             .padding(.trailing, 8)
                             .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                            .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                                .stroke(model.appearance.accent, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("移除屏蔽词 \(word)")
@@ -354,6 +357,7 @@ struct DanmakuSettingsPanel: View {
 
 /// 5 格可视化迷你屏占比选择器。
 private struct DanmakuCoveragePicker: View {
+    @EnvironmentObject private var model: AppModel
     let selected: Int
     let enabled: Bool
     let onSelect: (Int) -> Void
@@ -367,11 +371,11 @@ private struct DanmakuCoveragePicker: View {
             HStack {
                 Text("屏幕占比")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.78))
                 Spacer()
                 Text(valueText)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(enabled ? danmakuAccentGlow : .white.opacity(0.45))
+                    .foregroundStyle(enabled ? model.appearance.accent : PlayerPanelSkin.muted(dark: model.isDark))
             }
 
             HStack(spacing: 7) {
@@ -382,21 +386,21 @@ private struct DanmakuCoveragePicker: View {
                         VStack(spacing: 4) {
                             Canvas { context, size in
                                 let outer = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3)
-                                context.fill(outer, with: .color(.white.opacity(active ? 0.10 : 0.06)))
+                                context.fill(outer, with: .color(PlayerPanelSkin.tint(dark: model.isDark, ratio: active ? 0.12 : 0.06)))
 
                                 let bandHeight = max(3.5, size.height * fillFraction)
                                 let band = Path(roundedRect: CGRect(x: 0, y: 0, width: size.width, height: bandHeight), cornerRadius: 2.5)
                                 if active {
                                     context.fill(band, with: .linearGradient(
-                                        Gradient(colors: [danmakuAccent, danmakuAccentGlow]),
+                                        Gradient(colors: [model.appearance.accent, model.appearance.accent]),
                                         startPoint: CGPoint(x: 0, y: 0),
                                         endPoint: CGPoint(x: size.width, y: 0)
                                     ))
                                 } else {
-                                    context.fill(band, with: .color(.white.opacity(0.28)))
+                                    context.fill(band, with: .color(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.28)))
                                 }
 
-                                let lineColor = Color.white.opacity(active ? 0.85 : 0.42)
+                                let lineColor = PlayerPanelSkin.tint(dark: model.isDark, ratio: active ? 0.85 : 0.42)
                                 let y1 = max(2, bandHeight * 0.45)
                                 var line1 = Path()
                                 line1.move(to: CGPoint(x: 3, y: y1))
@@ -413,7 +417,7 @@ private struct DanmakuCoveragePicker: View {
 
                                 context.stroke(
                                     outer,
-                                    with: .color(active ? danmakuAccent.opacity(0.65) : .white.opacity(0.22)),
+                                    with: .color(active ? model.appearance.accent : PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.22)),
                                     lineWidth: 0.8
                                 )
                             }
@@ -421,18 +425,16 @@ private struct DanmakuCoveragePicker: View {
 
                             Text(labels[index])
                                 .font(.system(size: 10.5, weight: active ? .semibold : .regular))
-                                .foregroundStyle(active ? .white : .white.opacity(0.68))
+                                .foregroundStyle(active ? model.appearance.onAccent : model.appearance.accent)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(active ? danmakuAccent.opacity(0.16) : Color.white.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(active ? danmakuAccent.opacity(0.85) : Color.white.opacity(0.09),
-                                        lineWidth: active ? 1.2 : 1)
-                        )
+                        .padding(.vertical, 7)
+                        .background(active ? model.appearance.accent : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+                            .stroke(active ? Color.clear : model.appearance.accent, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled)
@@ -446,6 +448,7 @@ private struct DanmakuCoveragePicker: View {
 
 /// 紧凑步进滑块：支持平滑拖动与点按直达档位。
 private struct DanmakuSliderRow: View {
+    @EnvironmentObject private var model: AppModel
     let label: String
     let labels: [String]
     let selected: Int
@@ -465,11 +468,11 @@ private struct DanmakuSliderRow: View {
             HStack {
                 Text(label)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.76))
                 Spacer()
                 Text(labels[safeSelected])
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(enabled ? danmakuAccentGlow : .white.opacity(0.45))
+                    .foregroundStyle(enabled ? model.appearance.accent : PlayerPanelSkin.muted(dark: model.isDark))
             }
 
             GeometryReader { proxy in
@@ -480,13 +483,13 @@ private struct DanmakuSliderRow: View {
 
                 ZStack {
                     Capsule()
-                        .fill(Color.white.opacity(0.14))
+                        .fill(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.14))
                         .frame(height: 4)
                         .padding(.horizontal, thumbRadius)
 
                     HStack(spacing: 0) {
                         Capsule()
-                            .fill(LinearGradient(colors: [danmakuAccent, danmakuAccentGlow], startPoint: .leading, endPoint: .trailing))
+                            .fill(LinearGradient(colors: [model.appearance.accent, model.appearance.accent], startPoint: .leading, endPoint: .trailing))
                             .frame(width: max(4, usableWidth * min(max(fraction, 0), 1)), height: 4)
                         Spacer(minLength: 0)
                     }
@@ -496,18 +499,18 @@ private struct DanmakuSliderRow: View {
                         let stepFraction = CGFloat(index) / CGFloat(lastIndex)
                         let stepX = thumbRadius + usableWidth * stepFraction
                         Circle()
-                            .fill(index <= safeSelected ? Color.white.opacity(0.9) : Color.white.opacity(0.28))
+                            .fill(index <= safeSelected ? PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.9) : PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.28))
                             .frame(width: 4, height: 4)
                             .position(x: stepX, y: centerY)
                     }
 
                     ZStack {
                         Circle()
-                            .fill(Color.white)
+                            .fill(PlayerPanelSkin.ink(dark: model.isDark))
                             .frame(width: thumbRadius * 2, height: thumbRadius * 2)
                             .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                         Circle()
-                            .fill(danmakuAccent)
+                            .fill(model.appearance.accent)
                             .frame(width: 5, height: 5)
                     }
                     .position(x: activeX, y: centerY)
@@ -560,6 +563,7 @@ private struct DanmakuSliderRow: View {
 
 /// 底部行内分段胶囊（文字效果带实时预览，弹幕密度紧跟右侧或窄屏折行）。
 private struct DanmakuInlineSegment: View {
+    @EnvironmentObject private var model: AppModel
     let label: String
     let labels: [String]
     let selected: Int
@@ -567,19 +571,19 @@ private struct DanmakuInlineSegment: View {
     let previewEffect: Bool
     let onSelect: (Int) -> Void
 
-    @Namespace private var pillNamespace
 
     var body: some View {
         let safeSelected = min(max(selected, 0), labels.count - 1)
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(PlayerPanelSkin.tint(dark: model.isDark, ratio: 0.72))
                 .lineLimit(1)
 
-            HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 ForEach(labels.indices, id: \.self) { index in
                     let active = index == safeSelected
+                    let segShape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
                     Button {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             onSelect(index)
@@ -587,15 +591,10 @@ private struct DanmakuInlineSegment: View {
                     } label: {
                         effectLabel(labels[index], index: index, active: active)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 28)
-                            .background {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(danmakuAccent.opacity(0.9))
-                                        .matchedGeometryEffect(id: "segmentPill_\(label)", in: pillNamespace)
-                                }
-                            }
-                            .contentShape(Rectangle())
+                            .padding(.vertical, 5)
+                            .background(active ? model.appearance.accent : Color.clear, in: segShape)
+                            .overlay(segShape.stroke(active ? Color.clear : model.appearance.accent, lineWidth: 1))
+                            .contentShape(segShape)
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled)
@@ -603,9 +602,6 @@ private struct DanmakuInlineSegment: View {
                     .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
-            .padding(3)
-            .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1))
         }
     }
 
@@ -613,7 +609,7 @@ private struct DanmakuInlineSegment: View {
     private func effectLabel(_ text: String, index: Int, active: Bool) -> some View {
         let base = Text(text)
             .font(.system(size: 12, weight: active ? .semibold : .medium))
-            .foregroundStyle(active ? .white : .white.opacity(0.70))
+            .foregroundStyle(active ? model.appearance.onAccent : model.appearance.accent)
             .lineLimit(1)
         if previewEffect && index == DanmakuPrefs.effectStroke {
             base.shadow(color: .black.opacity(0.95), radius: 1.2, x: 0, y: 0)
@@ -634,24 +630,20 @@ private extension DanmakuSettings {
     }
 }
 
-/// 弹幕开关的「弹」字形图标（带/不带设置齿轮），与 Android 的 DanmakuGlyph 同一形状语义。
+/// 弹幕开关的「弹」字形图标，与 Android 的 DanmakuGlyph 同一形状语义。
 struct DanmakuGlyph: View {
     let enabled: Bool
     let tint: Color
-    var settings = false
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 5).strokeBorder(tint, lineWidth: enabled ? 2 : 1.4)
-                .background(RoundedRectangle(cornerRadius: 5).fill(enabled ? tint.opacity(0.16) : .clear))
-                .frame(width: 22, height: 20)
-            Text("弹").font(.system(size: 12, weight: .bold)).foregroundStyle(tint)
-            if settings {
-                Image(systemName: "gearshape.fill").font(.system(size: 8)).foregroundStyle(.white.opacity(0.85))
-                    .offset(x: 9, y: 9)
-            } else if enabled {
-                Image(systemName: "checkmark").font(.system(size: 7, weight: .bold)).foregroundStyle(.white)
-                    .offset(x: 8, y: 9)
+            RoundedRectangle(cornerRadius: 3.2).strokeBorder(tint, lineWidth: enabled ? 1.3 : 0.9)
+                .background(RoundedRectangle(cornerRadius: 3.2).fill(enabled ? tint.opacity(0.16) : .clear))
+                .frame(width: 14, height: 12.6)
+            Text("弹").font(.system(size: 7.7, weight: .bold)).foregroundStyle(tint)
+            if enabled {
+                Image(systemName: "checkmark").font(.system(size: 4.2, weight: .bold)).foregroundStyle(.white)
+                    .offset(x: 5, y: 5.6)
             }
         }
     }

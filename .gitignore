@@ -13,3 +13,4 @@ xcuserdata/
 .env
 .env.*
 Configuration/Local.xcconfig
+*.miora

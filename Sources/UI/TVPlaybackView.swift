@@ -286,75 +286,154 @@ import SwiftUI
     }
 }
 
+/// 投屏面板：直接内联在「更多设置」浮窗内展开，配色走 PlayerPanelSkin。
 struct TVPlaybackView: View {
     let session: PlayerSession
+    var onFinish: (() -> Void)? = nil
+    @EnvironmentObject private var model: AppModel
     @StateObject private var control: TVPlayback
-    @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var scrubbing = false
     @State private var preview = 0.0
 
-    init(session: PlayerSession) {
+    init(session: PlayerSession, onFinish: (() -> Void)? = nil) {
         self.session = session
+        self.onFinish = onFinish
         _control = StateObject(wrappedValue: TVPlayback(session))
     }
 
+    private var accent: Color { model.appearance.accent }
+    private var ink: Color { PlayerPanelSkin.ink(dark: model.isDark) }
+    private var muted: Color { PlayerPanelSkin.muted(dark: model.isDark) }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(session.detail.drama.title).font(.headline)
-                    HStack {
-                        if control.busy || control.scanning { ProgressView() }
-                        Text(control.status).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    if control.retrying {
-                        Button("取消自动重试") { control.finish(resume: false); dismiss() }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(session.detail.drama.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ink).lineLimit(1)
+                Spacer()
+                if control.busy || control.scanning { ProgressView().tint(accent) }
+            }
+            HStack(spacing: 8) {
+                Text(control.status)
+                    .font(.caption2).foregroundStyle(muted).lineLimit(2)
+                Spacer()
+                if control.retrying {
+                    Button("取消自动重试") { control.finish(resume: false); onFinish?() }
+                        .font(.caption2.weight(.medium)).foregroundStyle(accent).buttonStyle(.plain)
+                }
+            }
+
+            if let tv = control.selected {
+                if control.length > 0 {
+                    Slider(value: Binding(get: { scrubbing ? preview : min(control.seconds, control.length) }, set: { preview = $0 }),
+                           in: 0...max(1, control.length)) { editing in
+                        if editing { preview = control.seconds } else { control.control(position: preview) }
+                        scrubbing = editing
+                    }.tint(accent)
+                    Text("\(clock(scrubbing ? preview : control.seconds)) / \(clock(control.length))")
+                        .font(.caption2.monospacedDigit()).foregroundStyle(muted)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(session.detail.episodes.indices, id: \.self) { i in
+                            let selected = control.index == i
+                            Button { control.connect(tv, episode: i) } label: {
+                                Text("\(session.detail.episodes[i].index)")
+                                    .font(.caption2.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(selected ? model.appearance.onAccent : accent)
+                                    .padding(.horizontal, 8).padding(.vertical, 6)
+                                    .background(selected ? accent : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+                                        .stroke(selected ? Color.clear : accent, lineWidth: 1))
+                            }.buttonStyle(.plain)
+                        }
                     }
                 }
-                if let tv = control.selected {
-                    Section(tv.name) {
-                        if control.length > 0 {
-                            Slider(value: Binding(get: { scrubbing ? preview : min(control.seconds, control.length) }, set: { preview = $0 }),
-                                   in: 0...max(1, control.length)) { editing in
-                                if editing { preview = control.seconds } else { control.control(position: preview) }
-                                scrubbing = editing
-                            }
-                            Text("\(clock(scrubbing ? preview : control.seconds)) / \(clock(control.length))").font(.caption.monospacedDigit())
-                        }
-                        Picker("选集", selection: Binding(get: { control.index }, set: { control.connect(tv, episode: $0) })) {
-                            ForEach(session.detail.episodes.indices, id: \.self) { i in Text("第 \(session.detail.episodes[i].index) 集").tag(i) }
-                        }
-                        Button(control.playing ? "暂停" : "继续播放") { control.control() }
+                HStack(spacing: 8) {
+                    castButton(control.playing ? "暂停" : "继续播放", stroke: accent, foreground: accent) {
+                        control.control()
                     }.disabled(control.busy)
-                    Button("结束投屏，回到手机", role: .destructive) { control.finish(resume: control.playing); dismiss() }
-                } else {
-                    Section {
+                    Spacer()
+                    castButton("结束投屏", stroke: .red, foreground: .red) {
+                        control.finish(resume: control.playing)
+                        onFinish?()
+                    }
+                }
+            } else {
+                if !control.devices.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
                         ForEach(control.devices) { tv in
                             Button { control.connect(tv, episode: session.index) } label: {
-                                Label("\(tv.name) · \(tv.ip)", systemImage: "tv")
-                            }
+                                HStack(spacing: 6) {
+                                    Image(systemName: "tv").font(.caption)
+                                    Text("\(tv.name) · \(tv.ip)").font(.caption2.weight(.medium)).lineLimit(1)
+                                }
+                                .foregroundStyle(accent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous).stroke(accent, lineWidth: 1))
+                            }.buttonStyle(.plain)
                         }
-                        Button("重新搜索") { control.scan() }.disabled(control.scanning)
-                    } header: { Text("同一局域网的 DLNA 电视") }
-                    Section {
-                        TextField("http://电视IP:端口/设备描述.xml", text: $address)
-                            .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        Button("添加设备") { control.scan(location: address) }.disabled(address.isEmpty || control.scanning)
-                    } header: { Text("手动添加") } footer: {
-                        Text("自动搜索需要本地网络及组播权限。可输入电视提供的设备描述地址。仅在可信网络使用，视频通过局域网 HTTP 传输。")
                     }
                 }
-                Text("投屏时请保持这个页面在前台，关闭页面会结束投屏。").font(.footnote).foregroundStyle(.secondary)
-            }.navigationTitle("电视投屏").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(control.busy) } }
-        }.interactiveDismissDisabled(control.busy || control.selected != nil)
+                castButton("重新搜索", stroke: accent, foreground: accent) { control.scan() }
+                    .disabled(control.scanning)
+                HStack(spacing: 8) {
+                    TextField("http://电视IP:端口/设备描述.xml", text: $address)
+                        .textFieldStyle(.plain)
+                        .font(.caption2)
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 8).padding(.vertical, 7)
+                        .background(PlayerPanelSkin.control(accent, dark: model.isDark), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(accent, lineWidth: 1))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    castButton("添加", stroke: accent, foreground: accent) {
+                        control.scan(location: address)
+                    }.disabled(address.isEmpty || control.scanning)
+                }
+            }
+            Text("投屏时请保持应用在前台，收起此区域会结束投屏。")
+                .font(.caption2).foregroundStyle(muted)
+        }
+        .padding(10)
         .task { control.scan() }
         .onDisappear { control.finish(resume: control.playing) }
+    }
+
+    private func castButton(_ title: String, stroke: Color, foreground: Color, action: @escaping () -> Void) -> some View {
+        CastActionButton(title: title, stroke: stroke, foreground: foreground, action: action)
     }
 
     private func clock(_ seconds: Double) -> String {
         let safe = max(0, Int(min(seconds, 86400)))
         return String(format: "%02d:%02d", safe / 60, safe % 60)
+    }
+}
+
+private struct CastActionButton: View {
+    let title: String
+    let stroke: Color
+    let foreground: Color
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                    .stroke(stroke, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.45)
     }
 }

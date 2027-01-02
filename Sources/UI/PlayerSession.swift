@@ -104,7 +104,6 @@ enum PlayerBridge {
     /// 外部用 `defaults read` 要 fork 一个子进程（约 8ms），0.4 秒轮一次就吃掉几个点 CPU；
     /// 读这个文件不到 0.1ms，外部就可以放心高频轮询。
     private static let bridgeFile = "/tmp/hongguo-player.txt"
-
     private static func flushFile(active: Bool, size: String? = nil) {
         var text = "0 0 " + (active ? "1" : "0")
         if let size, case let parts = size.split(separator: "x"), parts.count == 2 {
@@ -141,6 +140,23 @@ enum PlayerBridge {
         flushFile(active: false)
     }
 
+    /// 自动居中开关：写纯文本给 Hammerspoon 模块读取（"1" 开 / "0" 关）。
+    static func setAutoCenter(_ on: Bool) {
+        try? (on ? "1" : "0").write(toFile: "/tmp/hongguo-autocenter.txt", atomically: true, encoding: .utf8)
+    }
+
+    /// 自动贴合开关：写纯文本给 Hammerspoon 模块读取（"1" 开 / "0" 关）。
+    static func setAutoFit(_ on: Bool) {
+        try? (on ? "1" : "0").write(toFile: "/tmp/hongguo-autofit.txt", atomically: true, encoding: .utf8)
+    }
+
+    /// 请求外部工具把窗口恢复默认 16:9 并停止自动贴合（传统模式与退出播放时使用）。
+    /// 独立文件带时间戳，避免与 deactivate 写状态文件互相覆盖。
+    static func resetWindowRatio() {
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        try? "16 9 \(stamp)".write(toFile: "/tmp/hongguo-window-reset.txt", atomically: true, encoding: .utf8)
+    }
+
     static func publish(_ size: CGSize, token: String) {
         guard size.width > 0, size.height > 0 else { return }
         let defaults = UserDefaults.standard
@@ -159,6 +175,8 @@ final class PlayerSession: ObservableObject {
     let offlineOnly: Bool
     /// 本会话的唯一标识：切剧时新旧会话会短暂并存，靠它避免互相踩数据。
     private let bridgeToken = UUID().uuidString
+    /// 只有沉浸播放页参与窗口比例贴合；传统模式嵌在主窗口内，不调整窗口。
+    private let governsWindow: Bool
     private(set) var recordsLocalHistory: Bool
     let sleepTimer = SleepTimerController()
     @Published private(set) var index: Int
@@ -262,9 +280,10 @@ final class PlayerSession: ObservableObject {
     private var playbackRate: Float { speedPreview ?? app.speed }
     var holdSpeed: Float { PlaybackSpeed.holdRate(for: playbackRate) }
 
-    init(request: PlaybackRequest, app: AppModel) {
+    init(request: PlaybackRequest, app: AppModel, governsWindow: Bool = true) {
         detail = request.detail; index = request.index; initialPosition = request.position
         recordsLocalHistory = request.recordsLocalHistory; self.app = app
+        self.governsWindow = governsWindow
         #if os(iOS)
         offlineOnly = request.offlineOnly
         #else
@@ -272,7 +291,7 @@ final class PlayerSession: ObservableObject {
         #endif
         onClose = request.onClose
         feedHandoff = request.feedHandoff
-        PlayerBridge.activate(token: bridgeToken)
+        if governsWindow { PlayerBridge.activate(token: bridgeToken) }
         accountToken = AccountService.shared.playbackToken
         historyOwner = AccountService.shared.historyOwner
         sleepTimer.isActivelyPlaying = { [weak self] in
@@ -496,7 +515,6 @@ final class PlayerSession: ObservableObject {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         let next = existing ?? AVQueuePlayer()
-        next.audiovisualBackgroundPlaybackPolicy = app.backgroundPlayback ? .continuesIfPossible : .automatic
         next.actionAtItemEnd = .pause
         queuePlayer = next
         player = next
@@ -551,7 +569,7 @@ final class PlayerSession: ObservableObject {
         if playing != isPlaying { isPlaying = playing }
         if waiting != buffering { buffering = waiting }
         if !playing { endHold() }
-        if (surfaceDisplayed || pictureInPicture || app.backgroundPlayback), item.status == .readyToPlay, playing || !desiredAutoPlay {
+        if (surfaceDisplayed || pictureInPicture), item.status == .readyToPlay, playing || !desiredAutoPlay {
             firstFrame(ticket: playID)
         }
         updateNowPlayingInfo()
@@ -638,7 +656,7 @@ final class PlayerSession: ObservableObject {
                         return
                     }
                     if length.isFinite && length > 0 { self.duration = length }
-                    if status == .readyToPlay, (self.surfaceDisplayed || self.pictureInPicture || self.app.backgroundPlayback), (self.isPlaying || !self.desiredAutoPlay) {
+                    if status == .readyToPlay, (self.surfaceDisplayed || self.pictureInPicture), (self.isPlaying || !self.desiredAutoPlay) {
                         self.firstFrame(ticket: ticket)
                     }
                 }
@@ -648,7 +666,7 @@ final class PlayerSession: ObservableObject {
                 Task { @MainActor in
                     guard let self, self.playID == ticket, size.width > 0, size.height > 0 else { return }
                     self.videoSize = size
-                    PlayerBridge.publish(size, token: self.bridgeToken)
+                    if self.governsWindow { PlayerBridge.publish(size, token: self.bridgeToken) }
                 }
             },
         ]
@@ -890,12 +908,11 @@ final class PlayerSession: ObservableObject {
     }
 
     func preferencesChanged() {
-        queuePlayer?.audiovisualBackgroundPlaybackPolicy = app.backgroundPlayback ? .continuesIfPossible : .automatic
         guard !finished, !stopped else { return }
         if let queuedItem, queuePlayer?.currentItem === queuedItem { adoptQueuedNext() }
         let allowAutoNext = app.autoNext && !sleepTimer.blocksAutoAdvance
         let nearEnd = duration > 0 && duration - position <= 15 * Double(playbackRate)
-        let continuousContinuation = (pictureInPicture || app.backgroundPlayback) && allowAutoNext && nearEnd
+        let continuousContinuation = pictureInPicture && allowAutoNext && nearEnd
         if !app.preloadNext && (!continuousContinuation || (warmStreamTicket == nil && warmDownload == nil && warmURL == nil)) {
             cancelWarm()
             prefetchStarted = false
@@ -960,7 +977,10 @@ final class PlayerSession: ObservableObject {
         rendered = false; endMessage = nil; holding = false; scrubbing = false; prefetchStarted = false; finished = false
         desiredAutoPlay = desiredAutoPlay && app.autoNext && !sleepTimer.blocksAutoAdvance
         let size = nextItem.presentationSize
-        if size.width > 0, size.height > 0 { videoSize = size; PlayerBridge.publish(size, token: bridgeToken) }
+        if size.width > 0, size.height > 0 {
+            videoSize = size
+            if governsWindow { PlayerBridge.publish(size, token: bridgeToken) }
+        }
         qp.automaticallyWaitsToMinimizeStalling = stream == nil
         attachObservers(to: nextItem, ticket: ticket)
         // A nonzero rate can still be waiting indefinitely at the episode boundary.
@@ -1069,7 +1089,7 @@ final class PlayerSession: ObservableObject {
         }
         func canStart() -> Bool {
             current() && app.autoNext && desiredAutoPlay && !sleepTimer.blocksAutoAdvance
-                && (!isAppBackgrounded || app.backgroundPlayback || pictureInPicture)
+                && (!isAppBackgrounded || pictureInPicture)
         }
         let drama = detail.drama
         guard current(), let works = try? await DramaAPI.shared.related(id: drama.id), current(),
@@ -1121,7 +1141,7 @@ final class PlayerSession: ObservableObject {
     private func shouldStreamNext() -> Bool {
         let allowAutoNext = app.autoNext && !sleepTimer.blocksAutoAdvance
         let nearEnd = duration > 0 && duration - position <= 15 * Double(playbackRate)
-        return (pictureInPicture || app.backgroundPlayback) && allowAutoNext && nearEnd
+        return pictureInPicture && allowAutoNext && nearEnd
     }
 
     private func shouldEnqueueWarmStream() -> Bool {
@@ -1154,7 +1174,7 @@ final class PlayerSession: ObservableObject {
         // PiP and background playback need a queued next item near the end so audio continues seamlessly.
         let allowAutoNext = app.autoNext && !sleepTimer.blocksAutoAdvance
         let nearEnd = duration > 0 && duration - position <= 15 * Double(playbackRate)
-        let streamNext = (pictureInPicture || app.backgroundPlayback) && allowAutoNext && nearEnd
+        let streamNext = pictureInPicture && allowAutoNext && nearEnd
         if prefetchStarted {
             if allowAutoNext && nearEnd { enqueueWarmStreamIfReady() }
             return
@@ -1373,7 +1393,7 @@ final class PlayerSession: ObservableObject {
 
     func stop() {
         guard !stopped else { return }
-        PlayerBridge.clear(token: bridgeToken)
+        if governsWindow { PlayerBridge.clear(token: bridgeToken) }
         cancelAutomaticRetry()
         WatchTimeTracker.shared.close(watchToken)
         watchToken = nil

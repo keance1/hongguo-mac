@@ -103,24 +103,30 @@ struct LibraryOverviewSection: View {
         }
     }
 
-    private func heading(_ title: String, channel: LibraryChannel, note: String? = nil, highlight: Bool = false) -> some View {
-        Button { onChannel(channel) } label: {
-            headingLabel(title, link: "全部\(channel.title)", note: note, highlight: highlight)
+    @ViewBuilder private func heading(_ title: String, channel: LibraryChannel? = nil, note: String? = nil, highlight: Bool = false) -> some View {
+        if let channel {
+            Button { onChannel(channel) } label: {
+                headingLabel(title, link: "全部\(channel.title)", note: note, highlight: highlight)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("library.overview.all.\(channel.rawValue)")
+        } else {
+            headingLabel(title, link: "", note: note, highlight: highlight, showsLink: false)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("library.overview.all.\(channel.rawValue)")
     }
 
-    private func headingLabel(_ title: String, link: String, note: String? = nil, highlight: Bool = false) -> some View {
+    private func headingLabel(_ title: String, link: String, note: String? = nil, highlight: Bool = false, showsLink: Bool = true) -> some View {
         HStack(spacing: 7) {
             Text(title).font(.headline).foregroundStyle(theme.ink)
             if let note {
                 Text(note).font(.caption.weight(.medium)).foregroundStyle(highlight ? theme.accent : theme.muted)
             }
             Spacer(minLength: 0)
-            Text(link).font(.caption).foregroundStyle(theme.muted)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(theme.muted)
+            if showsLink {
+                Text(link).font(.caption).foregroundStyle(theme.muted)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(theme.muted)
+            }
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
@@ -209,7 +215,7 @@ struct LibraryOverviewSection: View {
         let caughtUp = following.allSatisfy { $0.isCaughtUp(watched[$0.id]) }
         let note = count > 0 ? "\(count) 部有更新" : (caughtUp ? "已全部追平" : "暂无更新")
         return VStack(spacing: 0) {
-            heading("追更动态", channel: .following, note: note, highlight: count > 0)
+            heading("追更动态", note: note, highlight: count > 0)
             if !entries.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(entries) { entry in
@@ -246,247 +252,6 @@ struct LibraryOverviewSection: View {
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
             }
         }
-    }
-}
-
-private enum FollowingGroup: String, CaseIterable {
-    case updated = "有更新"
-    case watching = "继续追看"
-    case caughtUp = "已追平"
-}
-
-struct FollowingSection: View {
-    let history: [LibraryEntry]
-    let following: [FollowingEntry]
-    @Binding var editing: Bool
-    let refreshing: Bool
-    let onRefresh: () async -> Void
-    let onRemove: (Set<String>) -> Void
-    let onEpisodes: (Drama) -> Void
-    @EnvironmentObject private var model: AppModel
-    @State private var selected = Set<String>()
-    @State private var confirming = false
-    private var theme: ThemeColors { model.appearance }
-
-    var body: some View {
-        let watched = indexedByDrama(history)
-        let ids = Set(following.map(\.id))
-        let groups = Dictionary(grouping: following) { entry -> FollowingGroup in
-            if entry.isCaughtUp(watched[entry.id]) { return .caughtUp }
-            return entry.newEpisodeCount > 0 ? .updated : .watching
-        }
-        let sections = FollowingGroup.allCases.filter { groups[$0] != nil }
-        ScrollView {
-            LazyVStack(spacing: 14) {
-                if following.isEmpty {
-                    EmptyStateView(symbol: "bell", title: "还没有追更的剧", message: "在连载剧的详情页或选集面板点击「追更」。")
-                }
-                ForEach(sections, id: \.self) { group in
-                    if let entries = groups[group] {
-                        VStack(spacing: 0) {
-                            groupHeader(group, count: entries.count, first: group == sections.first)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 292), spacing: 20, alignment: .top)], spacing: 0) {
-                                ForEach(entries) { entry in
-                                    FollowingRow(entry: entry, history: watched[entry.id], editing: editing,
-                                                 selected: selected.contains(entry.id), onSelect: { toggle(entry.id) },
-                                                 onEpisodes: { onEpisodes(entry.drama) })
-                                        .overlay(alignment: .top) { Divider() }
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                        }
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    }
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, editing ? 12 : 24)
-        }
-        .refreshable {
-            if !editing && !refreshing && !following.isEmpty { await onRefresh() }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if editing && !following.isEmpty { editingBar(ids: ids) }
-        }
-        .alert(confirmationTitle, isPresented: $confirming) {
-            Button("取消追更", role: .destructive) {
-                onRemove(selected.intersection(ids))
-                editing = false
-            }
-            Button("保留追更", role: .cancel) {}
-        } message: { Text("收藏和观看历史会保留。") }
-        .onChange(of: editing) { _ in
-            selected.removeAll()
-            confirming = false
-        }
-        .onChange(of: ids) { remaining in
-            selected.formIntersection(remaining)
-            confirming = false
-            if remaining.isEmpty { editing = false }
-        }
-    }
-
-    private var confirmationTitle: String {
-        if selected.count == 1, let entry = following.first(where: { selected.contains($0.id) }) {
-            return "取消追更《\(entry.drama.title)》？"
-        }
-        return "取消追更这 \(selected.count) 部剧？"
-    }
-
-    private func toggle(_ id: String) {
-        if !selected.insert(id).inserted { selected.remove(id) }
-    }
-
-    private func groupHeader(_ group: FollowingGroup, count: Int, first: Bool) -> some View {
-        HStack(spacing: 7) {
-            if group == .updated { Circle().fill(theme.accent).frame(width: 7, height: 7) }
-            Text(group.rawValue).font(.headline).foregroundStyle(theme.ink).accessibilityAddTraits(.isHeader)
-            Text("\(count)").font(.footnote).foregroundStyle(group == .updated ? theme.accent : theme.muted)
-            Spacer()
-            if first && !editing {
-                Button { Task { await onRefresh() } } label: {
-                    Group {
-                        if refreshing { ProgressView() }
-                        else { Image(systemName: "arrow.clockwise").foregroundStyle(theme.muted) }
-                    }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).disabled(refreshing)
-                .accessibilityLabel("刷新追更").accessibilityIdentifier("following.refresh")
-            }
-        }
-        .padding(.leading, 16).padding(.trailing, 5).frame(minHeight: 44)
-    }
-
-    private func editingBar(ids: Set<String>) -> some View {
-        let all = selected == ids
-        return HStack {
-            Button { selected = all ? [] : ids } label: {
-                HStack(spacing: 8) {
-                    FollowingCheck(selected: all)
-                    Text("全选").font(.subheadline).foregroundStyle(theme.ink)
-                }
-                .frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityAddTraits(all ? .isSelected : [])
-            .accessibilityIdentifier("following.selectAll")
-            Spacer()
-            Button { confirming = true } label: {
-                Text(selected.isEmpty ? "取消追更" : "取消追更（\(selected.count)）")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.dark ? theme.background : .white)
-                    .padding(.horizontal, 18).frame(minHeight: 40)
-                    .background(theme.accent, in: Capsule())
-            }
-            .buttonStyle(.plain).disabled(selected.isEmpty).opacity(selected.isEmpty ? 0.45 : 1)
-            .accessibilityIdentifier("following.remove")
-        }
-        .padding(.horizontal, 20).padding(.vertical, 6)
-        .background(theme.background)
-        .overlay(alignment: .top) { Divider() }
-    }
-}
-
-private struct FollowingRow: View {
-    let entry: FollowingEntry
-    let history: LibraryEntry?
-    let editing: Bool
-    let selected: Bool
-    let onSelect: () -> Void
-    let onEpisodes: () -> Void
-    @EnvironmentObject private var model: AppModel
-    private var theme: ThemeColors { model.appearance }
-    private var caughtUp: Bool { entry.isCaughtUp(history) }
-    private var updated: Bool { !caughtUp && entry.newEpisodeCount > 0 }
-
-    var body: some View {
-        Group {
-            if editing {
-                Button(action: onSelect) {
-                    HStack(spacing: 12) {
-                        poster
-                        details
-                        FollowingCheck(selected: selected)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("following.item.\(entry.id)")
-            } else {
-                HStack(spacing: 12) {
-                    Button(action: onEpisodes) { poster }
-                        .accessibilityLabel("\(entry.drama.title)选集")
-                    Button { model.playFromLibrary(entry.drama) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            details
-                            LibraryPlayPill(title: entry.resumeLabel(history), caughtUp: caughtUp)
-                                .padding(.trailing, 58).frame(minHeight: 44)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("following.item.\(entry.id)")
-                    .overlay(alignment: .bottomTrailing) {
-                        Button(action: onEpisodes) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "list.bullet")
-                                Text("选集")
-                            }
-                            .font(.system(size: 13)).foregroundStyle(theme.muted)
-                            .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("following.episodes.\(entry.id)")
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, editing ? 10 : 12)
-    }
-
-    private var poster: some View {
-        PosterView(drama: entry.drama, ratio: 0.75)
-            .frame(width: editing ? 60 : 76)
-            .overlay(alignment: .bottomLeading) {
-                if updated { NewEpisodesBadge(count: entry.newEpisodeCount).padding(4) }
-            }
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(entry.drama.title).font(.system(size: 16, weight: .bold)).foregroundStyle(theme.ink).lineLimit(2)
-            caption.font(.footnote).foregroundStyle(theme.muted).lineLimit(2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var caption: Text {
-        let progress: String
-        if let history, history.episodeIndex > 0 {
-            progress = history.completed ? "看完第 \(history.episodeIndex) 集" : "看到第 \(history.episodeIndex) 集"
-        } else {
-            progress = "还没看"
-        }
-        if caughtUp {
-            let status: String
-            if entry.serializing == false { status = "已完结" }
-            else if !entry.updateFrequency.isEmpty { status = entry.updateFrequency }
-            else { status = entry.serializing == true ? "连载中" : "" }
-            return Text(status.isEmpty ? progress : "\(progress) · \(status)")
-        }
-        guard entry.drama.episodeCount > 0 else { return Text(progress) }
-        let latest = entry.serializing == false ? "全 \(entry.drama.episodeCount) 集" : "更新至 \(entry.drama.episodeCount) 集"
-        return Text("\(progress) / \(Text(latest).foregroundColor(updated ? theme.accent : theme.muted))")
-    }
-}
-
-private struct FollowingCheck: View {
-    let selected: Bool
-    @EnvironmentObject private var model: AppModel
-    var body: some View {
-        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 21))
-            .foregroundStyle(selected ? model.appearance.accent : model.appearance.muted)
-            .accessibilityHidden(true)
     }
 }
 

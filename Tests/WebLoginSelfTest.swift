@@ -104,7 +104,7 @@ struct WebLoginSelfTest {
         try check(WebLoginRules.failure(code: 1102, needsVerification: false).contains("验证码有误"), "code-1102"); pass()
         try check(WebLoginRules.failure(code: 1003, needsVerification: false).contains("会话已失效"), "code-1003"); pass()
         try check(WebLoginRules.failure(code: 1, needsVerification: true).contains("滑块验证"), "verify-center"); pass()
-        try check(WebLoginRules.failure(code: 1, needsVerification: true).contains("官网"), "verify-center-points-to-website"); pass()
+        try check(WebLoginRules.failure(code: 1, needsVerification: true).contains("请稍后重试"), "verify-center-retry"); pass()
         try check(WebLoginRules.phoneDigits("+86 138-0013-8000") == "13800138000" && WebLoginRules.phoneDigits("138001380009") == "13800138000" && WebLoginRules.phoneDigits("86") == "86", "phone-digits"); pass()
         try check(WebLoginRules.validMainlandPhone("13800138000") && !WebLoginRules.validMainlandPhone("12800138000"), "valid-phone"); pass()
         try check(WebLoginRules.qrLifetime(nil) == 180 && WebLoginRules.qrLifetime(9999) == 600, "qr-lifetime-clamped"); pass()
@@ -207,11 +207,11 @@ struct WebLoginSelfTest {
         ScriptedProtocol.reset([json(#"{"message":"error","data":{"error_code":1105,"verify_center_decision_conf":"{}","description":"raw-secret"}}"#)])
         phone = appLogin()
         do { _ = try await phone.send("13800138000"); throw HGError.message("slider-not-reported") }
-        catch let failure as WebLoginFailure { try check(failure.needsWebsite && !failure.canRetryCode && failure.message.contains("滑块") && !failure.message.contains("raw-secret"), "passport-slider"); pass() }
+        catch let failure as WebLoginFailure { try check(!failure.canRetryCode && failure.message.contains("滑块") && !failure.message.contains("raw-secret"), "passport-slider"); pass() }
         ScriptedProtocol.reset([json(#"{"message":"error","data":{"error_code":1101,"captcha":"image-data"}}"#)])
         phone = appLogin()
         do { _ = try await phone.send("13800138000"); throw HGError.message("captcha-not-reported") }
-        catch let failure as WebLoginFailure { try check(failure.needsWebsite && !failure.message.contains("image-data"), "passport-captcha"); pass() }
+        catch let failure as WebLoginFailure { try check(!failure.canRetryCode && !failure.message.contains("image-data"), "passport-captcha"); pass() }
         // Closed and rejected sessions stop after a single verification request.
         ScriptedProtocol.reset([codeSent, error(1)])
         phone = appLogin(); _ = try await phone.send("13800138000")
@@ -226,7 +226,7 @@ struct WebLoginSelfTest {
         ScriptedProtocol.reset([codeSent, json(#"{"message":"success","data":{"verify_center_decision_conf":{}}}"#, ["Set-Cookie": "sessionid=challenged; Path=/"])])
         phone = appLogin(); _ = try await phone.send("13800138000")
         do { _ = try await phone.verify("123456"); throw HGError.message("verify-slider-not-reported") }
-        catch let failure as WebLoginFailure { try check(failure.needsWebsite && !failure.canRetryCode, "passport-verify-slider-stops"); pass() }
+        catch let failure as WebLoginFailure { try check(!failure.canRetryCode, "passport-verify-slider-stops"); pass() }
         try check(ScriptedProtocol.requests.count == 2, "passport-slider-one-endpoint"); pass()
         ScriptedProtocol.reset([codeSent, json(#"{"message":"success","data":{}}"#)])
         phone = appLogin(); _ = try await phone.send("13800138000")
@@ -309,7 +309,7 @@ struct WebLoginSelfTest {
             phone = appLogin(); _ = try await phone.send("+852 61234567")
             do { _ = try await phone.verify("123456"); throw HGError.message("foreign-challenge-not-reported") }
             catch let failure as WebLoginFailure {
-                try check(failure.needsWebsite && !failure.canRetryCode && !failure.message.contains("private"), "foreign-challenge"); pass()
+                try check(!failure.canRetryCode && !failure.message.contains("private"), "foreign-challenge"); pass()
             }
             try await fails("foreign-challenge-stops", containing: "重新获取") { _ = try await phone.verify("654321") }; pass()
             try check(ScriptedProtocol.requests.count == 2, "foreign-no-fallback"); pass()

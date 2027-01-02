@@ -59,7 +59,7 @@ import CryptoKit
         let zipAsset = asset.replacingOccurrences(of:".ipa",with:".zip")
         let zipManifest = try decode(["downloadURL": zipAsset, "mirrors": ["gh-proxy": "https://gh-proxy.com/" + zipAsset, "ghfast": "https://ghfast.top/" + zipAsset]])
         try check(zipManifest.exportFilename == "Hongguo-iOS-0.2.0-unsigned.zip", "macOS zip asset exports with its own filename")
-        try check(UpdateRoute.automatic.candidates == [.github,.ghProxy,.ghfast,.ghMonlor] && UpdateRoute.ghfast.candidates == [.ghfast], "fallback order and manual route")
+        try check(UpdateRoute.automatic.candidates == [.github] && UpdateRoute.ghfast.candidates == [.github], "official GitHub only")
         let distribution = "https://raw.githubusercontent.com/keance1/hongguo-mac/main/distribution/"
         for route in UpdateRoute.allCases {
             try check(route.manifestURL.absoluteString == route.prefix + distribution + "update.json", "stable manifest \(route)")
@@ -81,7 +81,7 @@ import CryptoKit
             "mirrors": ["gh-proxy": "https://gh-proxy.com/" + betaAsset, "ghfast": "https://ghfast.top/" + betaAsset, "gh-monlor": "https://gh.monlor.com/" + betaAsset],
         ]) { _, r in r })
         let decodedBeta = try UpdateRules.decode(betaManifestData, expectedTag: "v0.2.1-beta.2")
-        try check(decodedBeta.isBeta && decodedBeta.build == 5, "beta manifest with matching tag")
+        try check(decodedBeta.build == 5, "beta manifest with matching tag")
         let betaFilename = "Hongguo-iOS-0.2.1-beta.2-unsigned.ipa"
         try check(decodedBeta.exportFilename == betaFilename, "legacy beta name exports with beta number")
         let namedAsset = decodedBeta.officialURL.deletingLastPathComponent().appendingPathComponent(betaFilename).absoluteString
@@ -96,7 +96,7 @@ import CryptoKit
         }
         do { _ = try UpdateRules.decode(betaManifestData, expectedTag: "v0.2.1-beta.1"); throw NSError(domain: "expected-tag-mismatch", code: 4) }
         catch UpdateError.invalidAddress { count += 1 }
-        let betaURL = UpdateRules.betaManifestURL(tag: "v0.2.1-beta.2", route: .ghMonlor)!
+        let betaURL = UpdateRules.betaManifestURL(tag: "v0.2.1-beta.2", route: .github)!
         try check(UpdateRules.allowsBetaManifestRedirect(URL(string: "https://objects.githubusercontent.com/signed-beta-manifest")!, initial: betaURL, tag: "v0.2.1-beta.2"), "beta manifest CDN redirect")
         let official = URL(string:asset)!
         try check(UpdateRules.allowsAssetRedirect(URL(string:"https://release-assets.githubusercontent.com/signed-file?token=synthetic")!,initial:official,official:official), "GitHub signed CDN redirect")

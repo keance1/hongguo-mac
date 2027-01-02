@@ -57,8 +57,22 @@ struct WatchStatsSelfTest {
                            "DST must not displace a cell from its local day")
             }
         }
-        try expect([0, 1, 599_999, 600_000, 1_800_000, 3_600_000].map(watchHeatLevel) == [0, 1, 1, 2, 3, 4],
-                   "Expected the Android heat levels")
+        try expect(watchHeatmapDates(today: today, weeks: 26).count == 182, "Custom week count must keep full weeks")
+        try expect(watchHeatBaseline([0, 0, 30_000, 60_000, 3_600_000]) == 60_000, "Median must ignore unwatched days")
+        try expect(watchHeatBaseline([0, 1_000, 2_000]) == nil, "Fewer than three active days must fall back")
+        try expect(watchHeatBaseline([1_000, 3_000, 5_000]) == 3_000, "Odd count median")
+        try expect(watchHeatBaseline([1_000, 3_000, 5_000, 7_000]) == 4_000, "Even count median")
+        try expect(watchHeatIntensity(0, baseline: 3_600_000) == 0, "An unwatched day has no color")
+        let atBaseline = watchHeatIntensity(3_600_000, baseline: 3_600_000)
+        let halfBaseline = watchHeatIntensity(1_800_000, baseline: 3_600_000)
+        try expect(abs(atBaseline - 0.74) < 0.0001 && halfBaseline > 0.22 && halfBaseline < atBaseline,
+                   "Intensity must grow smoothly with duration relative to the median")
+        try expect(watchHeatIntensity(5_400_000, baseline: 3_600_000) == 1 && watchHeatIntensity(9_000_000, baseline: 3_600_000) == 1,
+                   "1.5x median must reach full intensity")
+        try expect(watchHeatIntensity(599_999, baseline: nil) < watchHeatIntensity(600_000, baseline: nil)
+                       && watchHeatIntensity(600_000, baseline: nil) < watchHeatIntensity(1_800_000, baseline: nil)
+                       && watchHeatIntensity(1_800_000, baseline: nil) < watchHeatIntensity(3_600_000, baseline: nil),
+                   "Fallback thresholds must still step up without a baseline")
         try expect([0, 1, 59_999, 60_000, 599_999, 90_300_000].map(formatWatchDuration) ==
                    ["0分钟", "不足1分钟", "不足1分钟", "1分钟", "9分钟", "1天1小时5分钟"], "Unexpected duration rounding")
     }

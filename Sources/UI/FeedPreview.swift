@@ -469,6 +469,15 @@ final class FeedPreview: ObservableObject {
         refreshWatchTime()
     }
 
+    /// 点击侧栏标签时暂停正在播放的预览；已暂停或已结束则不动。
+    func pauseIfPlaying() {
+        endHold()
+        guard let player, !paused, !ended, pendingSeek == nil else { return }
+        player.pause(); stream?.pause()
+        paused = true
+        refreshWatchTime()
+    }
+
     /// Only a newly finished preview can advance. Swiping away or opening
     /// another player cancels this lookup along with the preview's media task.
     func prepareNextSeason(after finale: DramaDetail, app: AppModel,

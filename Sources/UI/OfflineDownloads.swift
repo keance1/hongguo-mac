@@ -1,6 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
+/// 下载位置：默认在应用内部目录；自定义目录只保存 .mp4 媒体文件，索引与队列由应用单独保存。
+enum DownloadLocation {
+    private static let pathKey = "download.directory.path"
+    private static let bookmarkKey = "download.directory.bookmark"
+
+    static func current() -> URL? {
+        let defaults = UserDefaults.standard
+        #if targetEnvironment(macCatalyst)
+        if let data = defaults.data(forKey: bookmarkKey) {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                _ = url.startAccessingSecurityScopedResource()
+                if stale { save(url) }
+                return url
+            }
+        }
+        #endif
+        if let path = defaults.string(forKey: pathKey), !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return nil
+    }
+
+    static func save(_ url: URL) {
+        let defaults = UserDefaults.standard
+        #if targetEnvironment(macCatalyst)
+        let scoped = url.startAccessingSecurityScopedResource()
+        if let data = try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            defaults.set(data, forKey: bookmarkKey)
+        }
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        #endif
+        defaults.set(url.path, forKey: pathKey)
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: pathKey)
+        UserDefaults.standard.removeObject(forKey: bookmarkKey)
+    }
+}
+
 @MainActor final class DownloadLibrary: ObservableObject {
     static let shared = DownloadLibrary()
     struct Job: Codable, Identifiable {
@@ -15,12 +56,20 @@ import SwiftUI
     @Published private(set) var jobs = [Job]()
     @Published private(set) var saved = [SavedEpisode]()
     @Published var message: String?
+    /// 当前媒体目录，默认位置或用户自定义位置。
+    @Published private(set) var mediaDirectory: URL
+    @Published private(set) var usesCustomDirectory: Bool
     private var running: String?
     private var worker: Task<Void, Never>?
-    private let archive = OfflineArchive.library
-    private var queueURL: URL { archive.root.appendingPathComponent("queue.json") }
+    private var archive: OfflineArchive
+    private var queueURL: URL { archive.queueURL }
 
     private init() {
+        let custom = DownloadLocation.current()
+        let root = custom ?? OfflineArchive.defaultMediaRoot
+        archive = OfflineArchive(mediaRoot: root, storeRoot: OfflineArchive.defaultStoreRoot)
+        mediaDirectory = root
+        usesCustomDirectory = custom != nil
         do {
             saved = try archive.list()
             if FileManager.default.fileExists(atPath: queueURL.path) {
@@ -30,6 +79,37 @@ import SwiftUI
                 }
             }
         } catch { message = "下载记录暂时无法读取，请稍后重试。" }
+    }
+
+    /// 切换媒体保存位置；已下载条目按各自记录的位置继续读取，之后的新下载写入新位置。
+    @discardableResult
+    func setMediaDirectory(_ url: URL) -> Bool {
+        let target = url.standardizedFileURL
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        } catch {
+            message = "无法使用该文件夹，请重新选择。"
+            return false
+        }
+        guard fm.isWritableFile(atPath: target.path) else {
+            message = "该文件夹不可写，请重新选择。"
+            return false
+        }
+        DownloadLocation.save(target)
+        archive = OfflineArchive(mediaRoot: target, storeRoot: OfflineArchive.defaultStoreRoot)
+        mediaDirectory = target
+        usesCustomDirectory = true
+        message = nil
+        return true
+    }
+
+    func resetMediaDirectory() {
+        DownloadLocation.clear()
+        archive = OfflineArchive.default
+        mediaDirectory = OfflineArchive.defaultMediaRoot
+        usesCustomDirectory = false
+        message = nil
     }
 
     func local(_ drama: Drama, _ episode: Episode) -> (URL, String)? {
@@ -50,7 +130,7 @@ import SwiftUI
 
     private func persistQueue() {
         do {
-            try FileManager.default.createDirectory(at: archive.root, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: archive.storeRoot, withIntermediateDirectories: true)
             try JSONEncoder().encode(jobs).write(to: queueURL, options: .atomic)
         } catch { message = "无法保存队列，请检查剩余空间。" }
     }
@@ -123,31 +203,12 @@ struct EpisodeDownloadButton: View {
     }
 }
 
-struct PlayerTransferActions: View {
-    let session: PlayerSession
-    @State private var download = false
-    @State private var cast = false
-    var body: some View {
-        HStack(spacing: 8) {
-            if !session.offlineOnly {
-                Button { download = true } label: {
-                    Label("下载", systemImage: "arrow.down.circle").frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .accessibilityIdentifier("player.download")
-                .sheet(isPresented: $download) { EpisodeDownloadPicker(detail: session.detail, initial: session.index) }
-            }
-            Button { cast = true } label: {
-                Label("投屏", systemImage: "tv").frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .accessibilityIdentifier("player.dlna")
-            .sheet(isPresented: $cast) { TVPlaybackView(session: session) }
-        }.font(.subheadline.weight(.medium)).buttonStyle(.bordered).tint(.white)
-    }
-}
-
-private struct EpisodeDownloadPicker: View {
+struct EpisodeDownloadPicker: View {
+    @EnvironmentObject private var model: AppModel
     let detail: DramaDetail
     var initial: Int = 0
+    var inline = false
+    var onFinish: (() -> Void)? = nil
     @ObservedObject private var store = DownloadLibrary.shared
     @Environment(\.dismiss) private var dismiss
     @State private var selection = Set<String>()
@@ -158,112 +219,84 @@ private struct EpisodeDownloadPicker: View {
     }
 
     var body: some View {
-        let ids = Set(available.map(\.id))
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(detail.drama.title).font(.headline).lineLimit(2)
-                Picker("下载清晰度", selection: $quality) {
-                    ForEach(PlaybackQuality.options, id: \.self) { Text(PlaybackQuality.label($0)).tag($0) }
-                }.pickerStyle(.segmented)
-                HStack {
-                    Button(selection == ids ? "取消全选" : "全选") { selection = selection == ids ? [] : ids }
-                    Spacer()
-                    Button("从本集选 10 集") {
-                        selection = Set(detail.episodes.dropFirst(initial).filter { ids.contains($0.id) }.prefix(10).map(\.id))
-                    }
-                }.disabled(ids.isEmpty)
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 56))], spacing: 10) {
-                        ForEach(detail.episodes) { episode in
-                            let selected = selection.contains(episode.id)
-                            let enabled = ids.contains(episode.id)
-                            Button {
-                                if selected { selection.remove(episode.id) } else { selection.insert(episode.id) }
-                            } label: {
-                                Text(enabled ? "\(episode.index)" : "✓ \(episode.index)")
-                                    .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(selected ? Color.orange : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                                    .foregroundStyle(selected ? Color.white : Color.primary)
-                            }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.5)
-                        }
-                    }
-                }
-                Text("已下载或排队中的剧集会显示勾号。请保持应用在前台，使用蜂窝网络会消耗流量。").font(.caption).foregroundStyle(.secondary)
-                Button {
-                    store.enqueue(detail, ids: selection.intersection(ids), quality: quality)
-                    dismiss()
-                } label: {
-                    Text("加入下载队列（\(selection.intersection(ids).count) 集）").frame(maxWidth: .infinity, minHeight: 35)
-                }.buttonStyle(.borderedProminent).disabled(selection.isDisjoint(with: ids)).accessibilityIdentifier("download.enqueue")
-            }.padding().navigationTitle("下载选集").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-                .onAppear { if detail.episodes.indices.contains(initial), ids.contains(detail.episodes[initial].id) { selection.insert(detail.episodes[initial].id) } }
-        }.tint(.orange)
-    }
-}
-
-struct OfflineDownloadsView: View {
-    @EnvironmentObject private var app: AppModel
-    @ObservedObject private var store = DownloadLibrary.shared
-    @State private var removals = [SavedEpisode]()
-    private var groups: [[SavedEpisode]] {
-        var seen = Set<String>()
-        let all = Dictionary(grouping: store.saved, by: { $0.drama.id })
-        return store.saved.compactMap { e in
-            seen.insert(e.drama.id).inserted ? all[e.drama.id]?.sorted { $0.episode.index < $1.episode.index } : nil
+        if inline {
+            content
+        } else {
+            NavigationStack {
+                content
+                    .padding()
+                    .navigationTitle("下载选集")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            }.tint(model.appearance.accent)
         }
     }
-    var body: some View {
-        List {
-            if let message = store.message { Text(message).foregroundStyle(.secondary) }
-            if !store.jobs.isEmpty {
-                Section {
-                    ForEach(store.jobs) { job in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text("\(job.drama.title) · 第 \(job.episode.index) 集").lineLimit(2)
-                                Text(job.state).font(.caption).foregroundStyle(.secondary)
-                                if job.waiting { ProgressView(value: job.fraction) }
-                            }
-                            Spacer()
-                            Button(job.waiting ? "暂停" : (job.state == "已暂停" ? "继续" : "重试")) { store.toggle(job) }
-                            Button("取消", role: .destructive) { store.cancel(job) }
-                        }.buttonStyle(.borderless)
-                    }
-                } header: { Text("下载队列") } footer: { Text("请保持应用在前台。暂停后会从该集开头重试，已完成的分集不受影响。") }
+
+    private func episodeGrid(ids: Set<String>) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 36), spacing: 6)], spacing: 6) {
+            ForEach(detail.episodes) { episode in
+                let selected = selection.contains(episode.id)
+                let enabled = ids.contains(episode.id)
+                Button {
+                    if selected { selection.remove(episode.id) } else { selection.insert(episode.id) }
+                } label: {
+                    Text(enabled ? "\(episode.index)" : "✓ \(episode.index)")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                        .foregroundStyle(selected ? model.appearance.onAccent : model.appearance.accent)
+                        .background(selected ? model.appearance.accent : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+                            .stroke(selected ? Color.clear : model.appearance.accent, lineWidth: 1))
+                }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.5)
             }
-            if store.saved.isEmpty && store.jobs.isEmpty {
-                Section { Label("在剧集详情或播放页的「更多」中选择下载", systemImage: "arrow.down.circle") }
+        }
+    }
+
+    private var content: some View {
+        let ids = Set(available.map(\.id))
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(detail.drama.title).font(.headline).lineLimit(2)
+            EditorialSlidingPillBar(items: PlaybackQuality.options, selection: $quality,
+                                    title: { PlaybackQuality.label($0) },
+                                    style: .primary, equalWidth: true, idleStroke: true)
+            HStack(spacing: 8) {
+                let secondaryShape = RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                Button { selection = selection == ids ? [] : ids } label: {
+                    Text(selection == ids ? "取消全选" : "全选")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(model.appearance.accent)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(Color.clear, in: secondaryShape)
+                        .overlay(secondaryShape.stroke(model.appearance.accent, lineWidth: 1))
+                }.buttonStyle(.plain)
+                Spacer()
+                Button {
+                    selection = Set(detail.episodes.dropFirst(initial).filter { ids.contains($0.id) }.prefix(10).map(\.id))
+                } label: {
+                    Text("从本集选 10 集")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(model.appearance.accent)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(Color.clear, in: secondaryShape)
+                        .overlay(secondaryShape.stroke(model.appearance.accent, lineWidth: 1))
+                }.buttonStyle(.plain)
+            }.disabled(ids.isEmpty).opacity(ids.isEmpty ? 0.45 : 1)
+            if inline {
+                // 内联在更多设置浮窗的外层 ScrollView 里，不能再套内层 ScrollView，否则滚轮会被内层吃掉。
+                episodeGrid(ids: ids)
+            } else {
+                ScrollView { episodeGrid(ids: ids) }
             }
-            ForEach(groups, id: \.first?.drama.id) { group in
-                Section {
-                    ForEach(group) { entry in
-                        Button {
-                            let episodes = group.map(\.episode)
-                            let detail = DramaDetail(drama: entry.drama, episodes: episodes)
-                            app.play(detail, index: group.firstIndex(where: { $0.id == entry.id }), offlineOnly: true)
-                        } label: {
-                            HStack {
-                                Image(systemName: "play.circle.fill").foregroundStyle(.orange)
-                                Text("第 \(entry.episode.index) 集").foregroundStyle(.primary)
-                                Spacer()
-                                Text(entry.definition + " · " + ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.accessibilityIdentifier("download.play." + entry.id).swipeActions { Button("删除", role: .destructive) { removals = [entry] } }
-                    }
-                } header: {
-                    HStack {
-                        Text(group.first?.drama.title ?? "").lineLimit(2)
-                        Spacer()
-                        Button("删除整剧") { removals = group }
-                    }
-                }
-            }
-        }.navigationTitle("下载管理").navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("删除选中的 \(removals.count) 集下载？", isPresented: Binding(
-            get: { !removals.isEmpty }, set: { if !$0 { removals = [] } }), titleVisibility: .visible, presenting: removals) { entries in
-                Button("删除下载", role: .destructive) { entries.forEach(store.remove) }
-            }
+            Text("已下载或排队中的剧集会显示勾号。请保持应用在前台，使用蜂窝网络会消耗流量。").font(.caption).foregroundStyle(model.appearance.muted)
+            Button {
+                store.enqueue(detail, ids: selection.intersection(ids), quality: quality)
+                if let onFinish { onFinish() } else { dismiss() }
+            } label: {
+                Text("加入下载队列（\(selection.intersection(ids).count) 集）")
+                    .frame(maxWidth: .infinity)
+            }.buttonStyle(CompactActionButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent, cornerRadius: AppButtonRadius.regular)).disabled(selection.isDisjoint(with: ids)).accessibilityIdentifier("download.enqueue")
+        }
+        .onAppear { if detail.episodes.indices.contains(initial), ids.contains(detail.episodes[initial].id) { selection.insert(detail.episodes[initial].id) } }
     }
 }

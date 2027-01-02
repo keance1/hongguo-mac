@@ -39,7 +39,6 @@ enum DanmakuPrefs {
     /// 文字效果三档：纯白字、细黑边、黑阴影，默认用黑边。
     static let effectLabels = ["白字", "黑边", "阴影"]
     static let effectDefault = 1
-    static let effectWhite = 0
     static let effectStroke = 1
     static let effectShadow = 2
 

@@ -264,12 +264,12 @@ private func watched(_ number: Int, _ episode: Int, completed: Bool = false) -> 
         let onlyReservations = LibraryOverviewItems(history: [], following: [], favorites: [], released: [fixtureDrama(3)], columns: 3)
         try expect(onlyReservations.released.count == 1, "Reservations can be the only section on the overview")
 
-        try expect(LibraryChannel.allCases == [.overview, .following, .favorites, .history], "Unexpected default channel order")
-        let custom: [LibraryChannel] = [.history, .favorites, .overview, .following]
+        try expect(LibraryChannel.allCases == [.overview, .favorites, .history], "Unexpected default channel order")
+        let custom: [LibraryChannel] = [.history, .favorites, .overview]
         let saved = custom.map(\.rawValue).joined(separator: ",")
         try expect(LibraryChannel.order(saved) == custom, "Saved channel order must round-trip")
-        for invalid in ["", "history,following", "history,history,overview,following", "history,unknown,overview,following",
-                        saved + ",unknown", "history,,favorites,overview,following"] {
+        for invalid in ["", "history,favorites", "history,history,overview", "history,unknown,overview",
+                        saved + ",unknown", "history,,favorites,overview", "overview,following,favorites,history"] {
             try expect(LibraryChannel.order(invalid) == LibraryChannel.allCases, "Invalid channel order accepted: \(invalid)")
         }
     }

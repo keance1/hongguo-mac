@@ -9,7 +9,7 @@ xcodebuild -project Hongguo.xcodeproj -scheme Hongguo -configuration Release \
   -derivedDataPath /tmp/hg_dd ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
 ```
 
-3. 打包并上传：`ditto -c -k --keepParent Hongguo.app Hongguo-macOS-<version>-<build>.zip`，建并推送标签 `v<version>`，发布 GitHub Release 并附上 zip。
+3. 打包并上传：`ditto -c -k --keepParent --norsrc Hongguo.app Hongguo-macOS-<version>-<build>.zip`，建并推送标签 `v<version>`，发布 GitHub Release 并附上 zip。
 4. 更新 `distribution/update.json`：写入实际 `size`、`sha256`、`downloadURL` 与 `publishedAt`。
 
 上游 iOS 的 `scripts/release*.sh`、`scripts/generate-feeds.py` 与全能签源不适用于本分支。

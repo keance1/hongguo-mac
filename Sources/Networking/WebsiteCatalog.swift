@@ -109,14 +109,6 @@ enum WebsiteCatalog {
         throw HGError.message("榜单格式已变化")
     }
 
-    /// Since 2026-11-11 the site renders the loader result inline as `_ROUTER_DATA = {...}`
-    /// (loaderData["rank_<route>/page"].content); the streamed data-fn-args payload is gone (Android issue #8).
-    static func inlineRankContent(_ html: String, board: RankBoard) -> [String: Any]? {
-        inlineLoader(html) { loaders in
-            ProtocolJSON.dictionary(loaders[board.loader])["content"] as? [String: Any]
-        }
-    }
-
     /// Reads serialized page data from the guest site without executing page scripts.
     static func inlineLoader<T>(_ html: String, select: ([String: Any]) -> T?) -> T? {
         let marker = Array("_ROUTER_DATA = ".utf8), bytes = Array(html.utf8)

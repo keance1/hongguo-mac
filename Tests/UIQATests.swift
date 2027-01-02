@@ -28,8 +28,8 @@ final class HongguoQATests: XCTestCase {
     /// Fresh guest library. Moving a channel must change both the current page and the next launch.
     func testLibraryChannelsAndOrder() {
         let app = darkApp()
-        let original = ["overview", "following", "favorites", "history"]
-        let reordered = ["following", "overview", "favorites", "history"]
+        let original = ["overview", "favorites", "history"]
+        let reordered = ["favorites", "overview", "history"]
         func checkOrder(_ expected: [String]) {
             let buttons = original.map { app.buttons["library.\($0)"] }
             for button in buttons { XCTAssertTrue(button.waitForExistence(timeout: 5)) }
@@ -38,9 +38,9 @@ final class HongguoQATests: XCTestCase {
             XCTAssertEqual(buttons.sorted { $0.frame.minX < $1.frame.minX }.map(\.identifier),
                            expected.map { "library.\($0)" })
         }
-        func moveFollowing(_ direction: String) {
+        func moveFavorites(_ direction: String) {
             tap(app.buttons["library.sort"])
-            tap(app.buttons["library.sort.\(direction).following"])
+            tap(app.buttons["library.sort.\(direction).favorites"])
             if direction == "up" { capture("library-sort") }
             tap(app.buttons["library.sort.save"])
             XCTAssertTrue(app.buttons["library.sort"].wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -50,7 +50,8 @@ final class HongguoQATests: XCTestCase {
         tap(app.buttons["片单"].firstMatch)
         checkOrder(original)
         XCTAssertTrue(app.staticTexts["片单还是空的"].waitForExistence(timeout: 5))
-        let channels = [("following", "还没有追更的剧"), ("favorites", "把喜欢的故事留在这里"),
+        XCTAssertFalse(app.buttons["library.following"].exists)
+        let channels = [("favorites", "把喜欢的故事留在这里"),
                         ("history", "从一部好剧开始"), ("overview", "片单还是空的")]
         for (id, title) in channels {
             selectChannel(app.buttons["library.\(id)"])
@@ -58,16 +59,16 @@ final class HongguoQATests: XCTestCase {
             capture("library-empty-\(id)")
         }
 
-        moveFollowing("up")
+        moveFavorites("up")
         checkOrder(reordered)
-        XCTAssertTrue(app.staticTexts["还没有追更的剧"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["把喜欢的故事留在这里"].waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
         tap(app.buttons["片单"].firstMatch)
         checkOrder(reordered)
-        XCTAssertTrue(app.staticTexts["还没有追更的剧"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["把喜欢的故事留在这里"].waitForExistence(timeout: 5))
         capture("library-order-relaunched")
-        moveFollowing("down")
+        moveFavorites("down")
         checkOrder(original)
     }
 
@@ -174,7 +175,7 @@ final class HongguoQATests: XCTestCase {
             return button
         }
         openStyles()
-        for style in ["glass", "ruler", "side"] {
+        for style in ["glass", "ruler"] {
             selectChannel(option(style))
         }
         capture("appearance-speed-styles")
@@ -252,7 +253,7 @@ final class HongguoQATests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.ooiua.hongguo.ios")
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
-        for style in ["glass", "ruler", "side"] {
+        for style in ["glass", "ruler"] {
             app.launchArguments = ["--live", "-theme", "immersive", "-hasChosenTheme", "YES",
                                    "-updates.checkOnLaunch", "NO", "-autoNext", "NO", "-speedPopupStyle", style]
             app.launch()

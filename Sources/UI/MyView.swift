@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
+/// 「我的」页：3/4 宽「继续观看」卡片（完整海报、数据、剧情介绍、下一季）与右侧纵向排列的收藏/历史卡片，下方内嵌新剧上新。
 struct MyView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var account = AccountService.shared
-    @ObservedObject private var localReservations = LocalReservations.shared
-    @ObservedObject private var updates = UpdateService.shared
 
     private var visibleHistory: [LibraryEntry] {
         library.visibleHistory(owner: account.historyOwner, cloud: account.history)
@@ -15,36 +14,85 @@ struct MyView: View {
     var body: some View {
         GeometryReader { geometry in
             let wide = geometry.size.width >= 640 || (geometry.size.width >= 600 && geometry.size.width > geometry.size.height)
-            let bentoWidth = wide
-                ? max(280, (geometry.size.width - 40 - 20) / 2)
-                : max(280, geometry.size.width - 40)
+            let contentWidth = max(1, geometry.size.width - 40)
+            let gutter: CGFloat = 20
+            let rowHeight: CGFloat = wide ? 268 : 236
+            let tileHeight: CGFloat = wide ? (rowHeight - 12) / 2 : 122
+            let leftWidth = max(1, (contentWidth - gutter) * 0.75)
+            let rightWidth = max(1, contentWidth - gutter - leftWidth)
+            let history = visibleHistory
+
             ScrollView {
-                VStack(spacing: wide ? 16 : 18) {
+                VStack(spacing: 16) {
                     TabHeader(title: "我的") {
-                        NavigationLink { SettingsView() } label: { HeaderIcon(symbol: "gearshape") }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("软件设置")
-                            .accessibilityIdentifier("my.settings")
+                        #if !targetEnvironment(macCatalyst)
+                        NavigationLink { SettingsView() } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("设置")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(model.appearance.accent)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("设置")
+                        .accessibilityIdentifier("my.settings")
+                        #endif
                     }
+
                     if wide {
-                        HStack(alignment: .top, spacing: 20) {
-                            VStack(spacing: 16) {
-                                accountCard
-                                bentoSection(width: bentoWidth)
+                        HStack(alignment: .top, spacing: gutter) {
+                            continueWatchingCard(latest: history.first)
+                                .frame(width: leftWidth, height: rowHeight)
+                            VStack(spacing: 12) {
+                                statTile(
+                                    title: "我的收藏",
+                                    count: model.visibleFavorites.count,
+                                    symbol: "star.fill",
+                                    tint: model.appearance.accent,
+                                    destination: FavoritesView()
+                                )
+                                .frame(height: tileHeight)
+                                statTile(
+                                    title: "观看历史",
+                                    count: history.count,
+                                    symbol: "clock.arrow.circlepath",
+                                    tint: model.appearance.accent,
+                                    destination: PlayHistoryView()
+                                )
+                                .frame(height: tileHeight)
                             }
-                            .frame(maxWidth: .infinity)
-                            VStack(spacing: 16) {
-                                menuCard
-                                aboutSection
-                            }
-                            .frame(maxWidth: .infinity)
+                            .frame(width: rightWidth)
                         }
                     } else {
-                        accountCard
-                        bentoSection(width: bentoWidth)
-                        menuCard
-                        aboutSection
+                        continueWatchingCard(latest: history.first)
+                            .frame(height: rowHeight)
+                        VStack(spacing: 12) {
+                            statTile(
+                                title: "我的收藏",
+                                count: model.visibleFavorites.count,
+                                symbol: "star.fill",
+                                tint: model.appearance.accent,
+                                destination: FavoritesView()
+                            )
+                            .frame(height: tileHeight)
+                            statTile(
+                                title: "观看历史",
+                                count: history.count,
+                                symbol: "clock.arrow.circlepath",
+                                tint: model.appearance.accent,
+                                destination: PlayHistoryView()
+                            )
+                            .frame(height: tileHeight)
+                        }
                     }
+
+                    NewDramaCalendarView(showReservations: true, embedded: true)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -56,130 +104,14 @@ struct MyView: View {
         .tabRoot(model.appearance)
     }
 
-    private var accountCard: some View {
-        let signedIn = account.authenticated
-        let displayName: String = {
-            if account.localReadFailed { return "暂时无法读取本机账号" }
-            if signedIn { return account.nickname.isEmpty ? "红果用户" : account.nickname }
-            return account.hasCredentials && !account.nickname.isEmpty ? account.nickname : "登录红果账号"
-        }()
-        let subtitle: String = {
-            if signedIn {
-                return account.progressUploadsEnabled ? "账号已连接 · 进度同步已开" : "账号已连接 · 收藏与历史已同步"
-            }
-            if account.localReadFailed { return "登录资料已保留，点此重试" }
-            if account.hasCredentials { return account.state }
-            return "登录后同步收藏、历史与预约"
-        }()
-
-        return VStack(spacing: 0) {
-            NavigationLink { AccountView() } label: {
-                HStack(spacing: 14) {
-                    AccountAvatar(url: account.avatarURL, size: 54) {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 36, weight: .light))
-                            .foregroundStyle(signedIn ? model.appearance.accent : model.appearance.muted)
-                            .frame(width: 54, height: 54)
-                            .background(model.appearance.soft, in: Circle())
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(displayName)
-                            .font(.headline)
-                            .foregroundStyle(model.appearance.ink)
-                            .lineLimit(1)
-                        HStack(spacing: 6) {
-                            if signedIn {
-                                Circle().fill(Color.green).frame(width: 7, height: 7)
-                            } else if account.hasCredentials || account.localReadFailed {
-                                Circle().fill(Color.orange).frame(width: 7, height: 7)
-                            }
-                            Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(model.appearance.muted)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 6)
-                    Text(signedIn ? "我的账号" : (account.hasCredentials || account.localReadFailed ? "管理" : "去登录"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(signedIn ? model.appearance.ink : model.appearance.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(signedIn ? model.appearance.background : model.appearance.soft, in: Capsule())
-                }
-                .padding(16)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Divider().padding(.horizontal, 16)
-            NavigationLink { NewDramaCalendarView(showReservations: true) } label: {
-                HStack(spacing: 8) {
-                    Label("我的预约", systemImage: "bell")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(model.appearance.ink)
-                    Spacer()
-                    let total = ReservationListing.merge(localReservations.entries, cloud: signedIn ? account.reservations : []).count
-                    if total > 0 {
-                        Text("\(total) 部")
-                            .font(.caption)
-                            .foregroundStyle(model.appearance.muted)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(model.appearance.muted)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-                .contentShape(Rectangle())
-            }
-            .accessibilityIdentifier("my.reservationList")
-            .buttonStyle(.plain)
-        }
-        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    private func bentoSection(width: CGFloat) -> some View {
-        let posterWidth = min((width - 12) * 0.54, 168)
-        let cardHeight = max(210, posterWidth / 0.7)
-        let history = visibleHistory
-
-        return HStack(spacing: 12) {
-            continueWatchingCard(latest: history.first)
-                .frame(width: posterWidth, height: cardHeight)
-
-            VStack(spacing: 12) {
-                statTile(
-                    title: "我的收藏",
-                    count: model.visibleFavorites.count,
-                    symbol: "star.fill",
-                    tint: model.appearance.accent,
-                    destination: FavoritesView()
-                )
-                statTile(
-                    title: "观看历史",
-                    count: history.count,
-                    symbol: "clock.arrow.circlepath",
-                    tint: .blue,
-                    destination: PlayHistoryView()
-                )
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: cardHeight)
-        }
-    }
-
     private func continueWatchingCard(latest: LibraryEntry?) -> some View {
-        Button {
+        ContinueWatchingSurface(entry: latest) {
             if let latest {
                 model.play(latest.drama, resume: latest)
             } else {
                 model.tabSelection.index = 0
             }
-        } label: {
-            ContinueWatchingSurface(entry: latest)
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("my.continueWatching")
     }
 
@@ -190,280 +122,112 @@ struct MyView: View {
         tint: Color,
         destination: Destination
     ) -> some View {
-        NavigationLink {
-            destination
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Image(systemName: symbol)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(tint)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(model.appearance.muted)
-                }
-                Spacer(minLength: 8)
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(model.appearance.ink)
-                    .lineLimit(1)
-                Text("\(count) 部")
-                    .font(.caption)
-                    .foregroundStyle(model.appearance.muted)
-                    .monospacedDigit()
-                    .padding(.top, 3)
-            }
-            .padding(15)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var menuCard: some View {
-        VStack(spacing: 0) {
-            WatchStatsReader { snapshot, today in
-                let watched = snapshot.millis(on: today)
-                let summary = watched > 0 ? "今日 \(formatWatchDuration(watched))" : "今日未看"
-                NavigationLink {
-                    WatchStatsView()
-                } label: {
-                    ViewThatFits(in: .horizontal) {
-                        menuRow(title: "观看统计", subtitle: "本机记录 · 近 16 周", symbol: "calendar", showDot: false) {
-                            Text(summary)
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(model.appearance.accent)
-                        }
-                        menuRow(title: "观看统计", subtitle: summary, symbol: "calendar", showDot: false) {
-                            EmptyView()
-                        }
-                    }
-                }
-                .accessibilityIdentifier("my.watchStats")
-            }
-
-            Divider().padding(.leading, 62)
-
-            NavigationLink {
-                OfflineDownloadsView()
-            } label: {
-                menuRow(title: "下载管理", subtitle: "离线播放 · 下载队列", symbol: "arrow.down.circle", showDot: false) {
-                    EmptyView()
-                }
-            }
-            .accessibilityIdentifier("my.downloads")
-            Divider().padding(.leading, 62)
-            NavigationLink {
-                SettingsView()
-            } label: {
-                menuRow(
-                    title: "软件设置",
-                    subtitle: "外观 · 播放 · 账号 · 存储",
-                    symbol: "gearshape",
-                    showDot: false
-                ) {
-                    Text(model.theme.name)
-                        .font(.caption)
-                        .foregroundStyle(model.appearance.muted)
-                }
-            }
-            .accessibilityIdentifier("my.settingsRow")
-
-            Divider().padding(.leading, 62)
-
-            NavigationLink {
-                UpdateView()
-            } label: {
-                menuRow(
-                    title: "检查更新",
-                    subtitle: updateRowSubtitle,
-                    symbol: "arrow.triangle.2.circlepath",
-                    showDot: updates.hasPendingUpdate
-                ) {
-                    updateTrailingBadge
-                }
-            }
-            .accessibilityIdentifier("my.updates")
-        }
-        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-        .buttonStyle(.plain)
-    }
-
-    private var updateRowSubtitle: String {
-        if updates.phase == .downloading {
-            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
-            return "正在下载更新包 \(pct)%"
-        }
-        if updates.phase == .ready, let manifest = updates.manifest {
-            return "v\(manifest.version) 已校验就绪 · 点此导出"
-        }
-        if updates.hasPendingUpdate, let manifest = updates.manifest {
-            return "发现新版本 v\(manifest.version) · 点此查看"
-        }
-        return "当前 v\(appShortVersion) · 检查是否有新版本"
-    }
-
-    @ViewBuilder
-    private var updateTrailingBadge: some View {
-        if updates.phase == .downloading {
-            let pct = Int((min(max(updates.progress, 0), 1) * 100).rounded())
-            Text("下载 \(pct)%")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(model.appearance.accent)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(model.appearance.soft, in: Capsule())
-        } else if updates.phase == .ready {
-            Text("待导出")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.green)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Color.green.opacity(0.14), in: Capsule())
-        } else if updates.hasPendingUpdate, let manifest = updates.manifest {
-            Text("新版 \(manifest.version)")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(model.appearance.accent)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(model.appearance.soft, in: Capsule())
-        } else {
-            Text("v\(appShortVersion)")
-                .font(.caption)
-                .foregroundStyle(model.appearance.muted)
-        }
-    }
-
-    private func menuRow<Trailing: View>(
-        title: String,
-        subtitle: String,
-        symbol: String,
-        showDot: Bool,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        HStack(spacing: 12) {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(model.appearance.ink)
-                    .frame(width: 34, height: 34)
-                    .background(model.appearance.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                if showDot {
-                    Circle()
-                        .fill(model.appearance.accent)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(model.appearance.surface, lineWidth: 1.5))
-                        .offset(x: 2, y: -2)
-                }
-            }
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(model.appearance.ink)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(model.appearance.muted)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 6)
-            trailing()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(model.appearance.muted)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 15)
-        .contentShape(Rectangle())
-    }
-    /// 关于信息直接展示在「我的」页面底部，不再通过「关于软件」入口跳转。
-    private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
-                Image("HawthornLogo")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 48, height: 48)
-                    .accessibilityHidden(true)
+            NavigationLink {
+                destination
+            } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("有个果")
+                    Image(systemName: symbol)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(tint)
+                    Text(title)
                         .font(.headline)
                         .foregroundStyle(model.appearance.ink)
-                    Text("\(platformLabel) \(appVersionText)")
-                        .font(.caption)
-                        .foregroundStyle(model.appearance.muted)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(16)
-
-            Divider().padding(.horizontal, 16)
-
-            VStack(spacing: 0) {
-                aboutLinkRow(title: "GitHub 地址", value: "keance1/hongguo-mac", url: "https://github.com/keance1/hongguo-mac")
-                aboutLinkRow(title: "iOS 原版项目", value: "OOIUa/hongguo-ios", url: "https://github.com/OOIUa/hongguo-ios")
-                aboutLinkRow(title: "Android 原项目", value: "OOIUa/hongguo-android", url: "https://github.com/OOIUa/hongguo-android")
-                HStack {
-                    Text("开源许可")
+                        .lineLimit(1)
+                    Text("\(count) 部")
                         .font(.subheadline)
-                        .foregroundStyle(model.appearance.ink)
-                    Spacer()
-                    Text("GPL-3.0-only")
-                        .font(.caption)
                         .foregroundStyle(model.appearance.muted)
+                        .monospacedDigit()
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("my.stat.\(title)")
 
-            Divider().padding(.horizontal, 16)
+            Spacer(minLength: 6)
 
-            Text("macOS 版基于 OOIUa 原版《有个果》移植开发，提供更好的桌面体验；分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
-                .font(.caption)
-                .foregroundStyle(model.appearance.muted)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(16)
+            SyncStatusButton(title: title)
         }
-        .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-        .accessibilityIdentifier("my.aboutSection")
-    }
-
-    private func aboutLinkRow(title: String, value: String, url: String) -> some View {
-        Link(destination: URL(string: url)!) {
-            HStack {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(model.appearance.ink)
-                Spacer()
-                Text(value)
-                    .font(.caption)
-                    .foregroundStyle(model.appearance.muted)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var platformLabel: String {
-        #if targetEnvironment(macCatalyst)
-        "macOS"
-        #else
-        "iOS"
-        #endif
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(model.appearance.dark ? Color(hex: 0x3A3A3C) : Color(hex: 0xE5E5EA), lineWidth: 1)
+        )
     }
 }
 
+/// 收藏/历史卡片底部的同步状态与刷新按钮，两者之间留出可伸缩间距。
+private struct SyncStatusButton: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var account = AccountService.shared
+    let title: String
+
+    private var statusText: String {
+        if !account.authenticated {
+            return account.hasCredentials ? "待连接" : "未登录"
+        }
+        if account.busy { return "同步中…" }
+        if let last = account.lastSyncAt {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "zh_CN")
+            formatter.dateFormat = "M月d日 HH:mm"
+            return "已同步 \(formatter.string(from: last))"
+        }
+        return account.progressUploadsEnabled ? "同步已开" : "已登录"
+    }
+
+    private var dotColor: Color {
+        if account.busy { return model.appearance.accent.opacity(0.5) }
+        if account.authenticated { return model.appearance.accent }
+        return model.appearance.muted
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 7, height: 7)
+            Text(statusText)
+                .font(.footnote)
+                .foregroundStyle(model.appearance.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 14)
+            Button {
+                Task { await account.refresh() }
+            } label: {
+                Text("同步")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(account.authenticated ? model.appearance.accent : model.appearance.muted)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 26)
+                    .background(Color.clear, in: RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous)
+                        .stroke(model.appearance.accent, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.large, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(account.busy || !account.authenticated)
+            .accessibilityLabel("同步\(title)")
+            .accessibilityIdentifier("my.sync.\(title)")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 3/4 宽「继续观看」卡片：海报按卡片高度等比完整显示；右侧为观看进度、收藏/评论/集数/季数、剧情介绍与下一季入口。
 private struct ContinueWatchingSurface: View {
     let entry: LibraryEntry?
+    let onPlay: () -> Void
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var account = AccountService.shared
+    @ObservedObject private var localReservations = LocalReservations.shared
+    @State private var favorites: Int64?
+    @State private var works: [RelatedWork] = []
+    @State private var reservationChange: ReservationChange?
 
     private var progressFraction: Double? {
         guard let entry else { return nil }
@@ -475,7 +239,7 @@ private struct ContinueWatchingSurface: View {
     }
 
     private var progressCaption: String {
-        guard let entry else { return "去首页找部好剧" }
+        guard let entry else { return "还没有观看记录" }
         if entry.seriesCompleted { return "全剧已看完" }
         if entry.episodeIndex > 0 && entry.drama.episodeCount > 0 {
             let percent = min(100, max(1, Int((Double(entry.episodeIndex) * 100.0 / Double(entry.drama.episodeCount)).rounded(.down))))
@@ -484,85 +248,225 @@ private struct ContinueWatchingSurface: View {
         return entry.progressLabel ?? "查看剧集"
     }
 
+    private var synopsis: String {
+        guard let entry else { return "还没有观看记录，去首页挑一部喜欢的剧开始吧。" }
+        let text = entry.drama.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "暂无剧情介绍" : text
+    }
+
+    private var favoritesText: String {
+        guard let favorites else { return "—" }
+        return favorites > 0 ? SeriesMetricFormat.compactWan(favorites) : "0"
+    }
+
+    private var commentsText: String {
+        guard let entry else { return "0" }
+        let count = Int64(entry.drama.commentCount)
+        return count > 0 ? SeriesMetricFormat.compactWan(count) : "0"
+    }
+
+    private var episodeTotal: Int {
+        guard let entry else { return 0 }
+        return max(entry.drama.episodeCount, entry.episodeIndex)
+    }
+
+    private var seasonCount: Int {
+        guard let entry else { return 1 }
+        let choices = RelatedWorks.seasonChoices(currentID: entry.drama.id, title: entry.drama.title, works: works)
+        if !choices.isEmpty { return choices.count }
+        let labelled = works.filter { $0.seasonNumber > 0 }.count
+        return max(1, labelled + 1)
+    }
+
+    private var nextSeason: RelatedWork? {
+        guard let entry else { return nil }
+        return RelatedWorks.nextSeason(works, currentID: entry.drama.id, title: entry.drama.title)
+    }
+
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            if let entry {
-                GeometryReader { proxy in
-                    AsyncImage(url: URL(string: entry.drama.coverURL)) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            LinearGradient(
-                                colors: [Color(hex: 0xDDC3AF), Color(hex: 0x8E7062)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
+        GeometryReader { geometry in
+            let height = geometry.size.height
+            let width = geometry.size.width
+            // 海报宽度由卡片高度决定（接近 7:10 海报比例），窗口拉宽时海报不再等比放大被上下裁切。
+            let posterWidth = min(max(96, height * 0.7), max(96, width * 0.34))
+            HStack(spacing: 0) {
+                Button(action: onPlay) {
+                    poster(width: posterWidth, height: height)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(entry == nil ? "继续观看" : "继续观看《\(entry?.drama.title ?? "")》")
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Button(action: onPlay) {
+                            Text("继续观看")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(model.appearance.onAccent)
+                                .padding(.horizontal, 20)
+                                .frame(minHeight: 44)
+                                .background(model.appearance.accent, in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(entry == nil ? "继续观看" : "继续观看《\(entry?.drama.title ?? "")》")
+                        .accessibilityIdentifier("my.continueWatching.play")
+                        Text(progressCaption)
+                            .font(.footnote)
+                            .foregroundStyle(model.appearance.muted)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
+                    Text(entry?.drama.title ?? "还没有观看记录")
+                        .font(.title3.bold())
+                        .foregroundStyle(model.appearance.ink)
+                        .lineLimit(1)
+                    if let fraction = progressFraction {
+                        GeometryReader { bar in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(model.appearance.fill)
+                                Capsule().fill(model.appearance.accent)
+                                    .frame(width: max(4, bar.size.width * fraction))
+                            }
+                        }
+                        .frame(height: 4)
+                    }
+                    metaRow
+                    Text(synopsis)
+                        .font(.subheadline)
+                        .lineSpacing(3)
+                        .foregroundStyle(model.appearance.ink.opacity(0.76))
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+
+                    Spacer(minLength: 0)
+
+                    if let next = nextSeason {
+                        nextSeasonRow(next)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .task(id: entry?.id) { await loadMeta() }
+        .reservationConfirmation($reservationChange, account: account)
+    }
+
+    private var metaRow: some View {
+        HStack(spacing: 12) {
+            metaItem(symbol: "heart.fill", text: "收藏 \(favoritesText)")
+            metaItem(symbol: "bubble.right.fill", text: "评论 \(commentsText)")
+            metaItem(symbol: "rectangle.stack.fill", text: episodeTotal > 0 ? "全 \(episodeTotal) 集" : "集数待定")
+            metaItem(symbol: "square.stack.fill", text: "共 \(seasonCount) 季")
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.72)
+    }
+
+    private func metaItem(symbol: String, text: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(model.appearance.accent.opacity(0.9))
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(model.appearance.muted)
+                .monospacedDigit()
+        }
+    }
+
+    private func nextSeasonRow(_ next: RelatedWork) -> some View {
+        let reservedNow = account.authenticated ? account.isReserved(next.id) : localReservations.contains(next.id)
+        let actionTitle = reservedNow ? "取消预约" : (account.authenticated ? "预约" : "本机预约")
+        return HStack(spacing: 8) {
+            PosterView(drama: next.drama)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("下一季 · \(next.season.isEmpty ? "相关作品" : next.season)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(model.appearance.accent)
+                    .lineLimit(1)
+                Text(next.upcoming ? (next.releaseText.isEmpty ? next.drama.title : next.releaseText) : next.drama.title)
+                    .font(.caption2)
+                    .foregroundStyle(model.appearance.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if next.upcoming {
+                Button {
+                    if account.authenticated {
+                        reservationChange = reservedNow
+                            ? .cancel(next.drama, owner: account.playbackToken)
+                            : .reserve(next, owner: account.playbackToken)
+                    } else {
+                        reservationChange = reservedNow ? .removeLocal(next.drama) : .local(next)
+                    }
+                } label: {
+                    Text(actionTitle)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(reservedNow ? model.appearance.muted : model.appearance.onAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(reservedNow ? model.appearance.soft : model.appearance.accent, in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(account.authenticated ? account.busy : localReservations.readFailed)
+                .accessibilityLabel(reservedNow ? "取消《\(next.drama.title)》的预约" : "预约《\(next.drama.title)》")
+            } else {
+                NavigationLink { DetailView(drama: next.drama) } label: {
+                    Text("观看下一季")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(model.appearance.onAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(model.appearance.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func poster(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            if let entry {
+                AsyncImage(url: URL(string: entry.drama.coverURL)) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        LinearGradient(
+                            colors: [model.appearance.fill, model.appearance.fill.opacity(0.6)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    }
                 }
             } else {
-                model.appearance.soft
-                    .overlay(alignment: .center) {
+                model.appearance.fill
+                    .overlay {
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 38))
                             .foregroundStyle(model.appearance.accent)
-                            .padding(.bottom, 48)
                     }
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("继续观看")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(hex: 0xFFCEB6))
-                Text(entry?.drama.title ?? "还没有观看记录")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                Text(progressCaption)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1)
-                if let fraction = progressFraction {
-                    GeometryReader { bar in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.32))
-                            Capsule().fill(Color(hex: 0xFF896D))
-                                .frame(width: max(4, bar.size.width * fraction))
-                        }
-                    }
-                    .frame(height: 3.5)
-                    .padding(.top, 2)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.top, 34)
-            .padding(.bottom, 11)
-            .background(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black.opacity(0.68), location: 0.28),
-                        .init(color: .black.opacity(0.92), location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .frame(width: width, height: height)
+        .background(model.appearance.fill)
+        .clipped()
     }
 
-}
-
-private var appShortVersion: String {
-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-}
-
-private var appVersionText: String {
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-    return "\(appShortVersion) (\(build))"
+    private func loadMeta() async {
+        works = []
+        favorites = nil
+        guard let drama = entry?.drama else { return }
+        await loadRelatedWorks(for: drama.id, into: $works)
+        guard !Task.isCancelled else { return }
+        if let detail = try? await DramaAPI.shared.detail(drama: drama), !Task.isCancelled {
+            favorites = detail.favorites
+        }
+    }
 }

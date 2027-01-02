@@ -83,7 +83,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
         }
         guard !pipActive, !pipStarting else { return }
         guard automaticPiPEnabled, pip != nil else { return applyBackgroundFallback() }
-        // Keep the inline layer attached while AVKit takes over, even when background audio is enabled.
+        // Keep the inline layer attached while AVKit takes over.
         backgroundFallback = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled else { return }
@@ -93,8 +93,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
 
     private func applyBackgroundFallback() {
         guard backgrounded, !pipActive, !pipStarting, let session else { return }
-        if session.app.backgroundPlayback { setVideoLayerAttached(false) }
-        else { session.suspend() }
+        session.suspend()
     }
 
     private func setVideoLayerAttached(_ attached: Bool) {

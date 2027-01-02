@@ -62,6 +62,8 @@ actor DramaAPI {
         switch feed {
         case HomeChannel.comic.rawValue:
             return try await rank(offset: offset, recentIDs: recentIDs)
+        case HomeChannel.ai.rawValue:
+            return try await browse(genre: "ai_series", filters: ["sort":"hot_score"], offset: offset, homeFilters: recentIDs)
         case HomeChannel.liveAction.rawValue, "recommend", "hot":
             return try await browse(genre: "short_play", filters: ["sort":"hot_score"], offset: offset, homeFilters: recentIDs)
         default:
@@ -236,21 +238,32 @@ actor DramaAPI {
     func detail(drama: Drama, minimumEpisodeIndex: Int = 0) async throws -> DramaDetail {
         guard ProtocolJSON.identifier(drama.id) != nil else { throw HGError.message("剧集编号无效") }
         if let cached = cachedDetail(drama.id), cached.latestEpisodeIndex >= minimumEpisodeIndex { return cached }
-        // The website now lists only preview episodes. Retry empty catalogue data, never explicit refusals.
+        // The website now lists only preview episodes. Retry empty catalogue data and transient empty
+        // responses (for example right after a cold launch), never explicit refusals.
+        var lastError: Error?
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(nanoseconds: 400_000_000) }
-            let data = try await catalogue(ids: [drama.id])
-            // A concurrent follow refresh may have populated the cache while we were waiting.
-            if let cached = cachedDetail(drama.id), cached.latestEpisodeIndex >= minimumEpisodeIndex { return cached }
-            let video = Self.catalogueVideo(drama.id, in: data)
-            guard let result = try await resolveDetail(drama, video: video), result.latestEpisodeIndex >= minimumEpisodeIndex else {
-                if ProtocolJSON.text(video["content_type"]) == "1003" { throw HGError.message("暂未取得完整的合集分集列表") }
-                continue
+            do {
+                let data = try await catalogue(ids: [drama.id])
+                // A concurrent follow refresh may have populated the cache while we were waiting.
+                if let cached = cachedDetail(drama.id), cached.latestEpisodeIndex >= minimumEpisodeIndex { return cached }
+                let video = Self.catalogueVideo(drama.id, in: data)
+                guard let result = try await resolveDetail(drama, video: video), result.latestEpisodeIndex >= minimumEpisodeIndex else {
+                    if ProtocolJSON.text(video["content_type"]) == "1003" { throw HGError.message("暂未取得完整的合集分集列表") }
+                    lastError = HGError.message("暂未取得分集列表")
+                    continue
+                }
+                if let newer = cachedDetail(drama.id), newer.latestEpisodeIndex > result.latestEpisodeIndex { return newer }
+                cacheDetail(result)
+                return result
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                lastError = error
             }
-            if let newer = cachedDetail(drama.id), newer.latestEpisodeIndex > result.latestEpisodeIndex { return newer }
-            cacheDetail(result)
-            return result
         }
+        if let lastError { throw lastError }
         throw HGError.message("暂未取得分集列表")
     }
 

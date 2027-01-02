@@ -38,8 +38,6 @@ struct UpdateManifest: Decodable, Sendable {
     let sha256: String
     let size: Int
     let mirrors: [String: String]
-    let channel: String?
-    var isBeta: Bool { channel?.lowercased() == "beta" }
     var officialURL: URL { URL(string: downloadURL)! } // Constructed only by UpdateRules.decode.
     var exportFilename: String {
         if officialURL.pathExtension.lowercased() != "ipa" { return officialURL.lastPathComponent }

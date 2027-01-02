@@ -96,7 +96,7 @@ struct ChannelStrip<Item: Hashable>: View {
                 if let a = anchors[left], let b = anchors[right] {
                     let fraction = position - CGFloat(left)
                     let x = geo[a].midX + (geo[b].midX - geo[a].midX) * fraction
-                    Capsule().fill(Color(hex: model.isDark ? 0xFF6038 : 0xED4029))
+                    Capsule().fill(model.appearance.accent)
                         .frame(width: 20 + 14 * sin(.pi * fraction), height: 3)
                         .position(x: x, y: geo.size.height - 1.5)
                 }

@@ -21,6 +21,7 @@ struct SeasonSelector: View {
     let detail: DramaDetail
     let works: [RelatedWork]
     let colors: ThemeColors
+    var idleStroked: Bool = false
     let onPlay: (DramaDetail) -> Void
 
     @ObservedObject private var account = AccountService.shared
@@ -28,6 +29,7 @@ struct SeasonSelector: View {
     @State private var reservationChange: ReservationChange?
     @State private var selected: String?
     @State private var error: String?
+    @State private var maxButtonHeight: CGFloat = 0
 
     var body: some View {
         let choices = RelatedWorks.seasonChoices(currentID: detail.drama.id, title: detail.drama.title, works: works)
@@ -39,9 +41,17 @@ struct SeasonSelector: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(choices) { choice in
-                                seasonButton(choice).id(choice.number)
+                                seasonButton(choice, minHeight: maxButtonHeight)
+                                    .background(GeometryReader { geometry in
+                                        Color.clear.preference(key: SeasonButtonHeightKey.self, value: geometry.size.height)
+                                    })
+                                    .id(choice.number)
                             }
                         }
+                        .onPreferenceChange(SeasonButtonHeightKey.self) { height in
+                            if height > maxButtonHeight { maxButtonHeight = height }
+                        }
+                        .background(HorizontalWheelScroller())
                     }
                     .onAppear { proxy.scrollTo(current.number, anchor: .center) }
                 }
@@ -67,7 +77,7 @@ struct SeasonSelector: View {
         }
     }
 
-    private func seasonButton(_ choice: SeasonChoice) -> some View {
+    private func seasonButton(_ choice: SeasonChoice, minHeight: CGFloat = 0) -> some View {
         let current = choice.work == nil
         let upcoming = choice.work?.upcoming == true
         let reserved = choice.work.map { account.authenticated ? account.isReserved($0.id) : localReservations.contains($0.id) } ?? false
@@ -84,30 +94,156 @@ struct SeasonSelector: View {
                 reservationChange = reserved ? .removeLocal(work.drama) : .local(work)
             }
         } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("第 \(choice.number) 季").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(current ? Color.white : colors.ink)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("第 \(choice.number) 季").font(.caption.weight(.semibold))
+                        .foregroundStyle(current ? colors.onAccent : colors.accent)
                     if let work = choice.work, upcoming {
                         Text(work.releaseText.isEmpty ? "待上线" : work.releaseText)
                             .font(.caption2).foregroundStyle(colors.muted)
                     }
                 }
                 if upcoming {
-                    Text(action).font(.caption.weight(.semibold)).foregroundStyle(colors.accent)
+                    Text(action).font(.caption2.weight(.semibold)).foregroundStyle(current ? colors.onAccent : colors.accent)
                 } else if let selected, choice.work?.id == selected {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).tint(current ? colors.onAccent : colors.accent)
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 14).padding(.vertical, 4)
-            .frame(minHeight: 44)
-            .background(current ? Color(hex: 0xC94426) : colors.surface, in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(minHeight: minHeight)
+            .background(current ? colors.accent : (idleStroked ? Color.clear : colors.soft),
+                        in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+                .stroke(idleStroked && !current ? colors.accent : Color.clear, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(current || selected != nil || (upcoming && account.authenticated && account.busy))
+        .allowsHitTesting(!(current || selected != nil || (upcoming && account.authenticated && account.busy)))
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityIdentifier("season.\(choice.number)")
+    }
+}
+
+
+private struct SeasonButtonHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// 给所在横向 ScrollView 增加鼠标滚轮横向滚动支持（Mac Catalyst 的横向 ScrollView 默认不响应垂直滚轮）。
+private struct HorizontalWheelScroller: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> HostView {
+        let view = HostView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ uiView: HostView, context: Context) {
+        context.coordinator.attach(from: uiView)
+    }
+
+    static func dismantleUIView(_ uiView: HostView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private weak var scrollView: UIScrollView?
+        private weak var outerScrollView: UIScrollView?
+        private var wheel: UIPanGestureRecognizer?
+
+        func attach(from view: UIView) {
+            guard let scroll = ancestorScroll(of: view) else { return }
+            if scroll === scrollView, wheel != nil { return }
+            detach()
+            scrollView = scroll
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handleWheel(_:)))
+            pan.allowedScrollTypesMask = [.continuous, .discrete]
+            pan.cancelsTouchesInView = false
+            pan.delegate = self
+            scroll.addGestureRecognizer(pan)
+            wheel = pan
+        }
+
+        func detach() {
+            if let wheel { wheel.view?.removeGestureRecognizer(wheel) }
+            outerScrollView?.panGestureRecognizer.isEnabled = true
+            outerScrollView = nil
+            wheel = nil
+            scrollView = nil
+        }
+
+        private func outerScroll() -> UIScrollView? {
+            var current = scrollView?.superview
+            while let candidate = current {
+                if let scroll = candidate as? UIScrollView { return scroll }
+                current = candidate.superview
+            }
+            return nil
+        }
+
+        private func ancestorScroll(of view: UIView) -> UIScrollView? {
+            var current = view.superview
+            while let candidate = current {
+                if let scroll = candidate as? UIScrollView { return scroll }
+                current = candidate.superview
+            }
+            return nil
+        }
+
+        @objc private func handleWheel(_ gesture: UIPanGestureRecognizer) {
+            guard let scroll = scrollView else { return }
+            switch gesture.state {
+            case .began:
+                scroll.setContentOffset(scroll.contentOffset, animated: false)
+                // 暂禁外层纵向滚动视图的手势，避免滚季数时页面跟着上下滚。
+                if let outer = outerScroll() {
+                    outerScrollView = outer
+                    outer.panGestureRecognizer.isEnabled = false
+                }
+            case .changed:
+                let translation = gesture.translation(in: scroll)
+                gesture.setTranslation(.zero, in: scroll)
+                let delta = abs(translation.y) >= abs(translation.x) ? translation.y : translation.x
+                guard delta != 0 else { return }
+                let maxX = max(0, scroll.contentSize.width - scroll.bounds.width)
+                guard maxX > 0 else { return }
+                let x = min(max(scroll.contentOffset.x + delta, 0), maxX)
+                scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
+            case .ended, .cancelled, .failed:
+                outerScrollView?.panGestureRecognizer.isEnabled = true
+                outerScrollView = nil
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            false
+        }
+    }
+
+    final class HostView: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                coordinator?.detach()
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.coordinator?.attach(from: self)
+                }
+            }
+        }
     }
 }

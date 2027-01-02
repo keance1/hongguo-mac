@@ -8,3 +8,4 @@ xcrun swiftc -swift-version 5 Sources/Core/Models.swift Sources/Core/OfflineArch
     Tests/OfflineArchiveTests.swift -o "$work_dir/archive-tests"
 "$work_dir/archive-tests" write "$work_dir"
 "$work_dir/archive-tests" restart "$work_dir"
+"$work_dir/archive-tests" migrate "$work_dir"

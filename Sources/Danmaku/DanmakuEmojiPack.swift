@@ -79,7 +79,6 @@ final class DanmakuEmojiPack: @unchecked Sendable {
         defer { lock.unlock() }
         return loaded && !mapping.isEmpty
     }
-
     var entryCount: Int {
         lock.lock()
         defer { lock.unlock() }

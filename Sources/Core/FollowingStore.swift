@@ -4,12 +4,11 @@ import CryptoKit
 import Combine
 
 enum LibraryChannel: String, CaseIterable, Identifiable {
-    case overview, following, favorites, history
+    case overview, favorites, history
     var id: String { rawValue }
     var title: String {
         switch self {
         case .overview: return "概览"
-        case .following: return "追更"
         case .favorites: return "收藏"
         case .history: return "历史"
         }

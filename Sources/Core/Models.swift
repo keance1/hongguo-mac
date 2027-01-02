@@ -185,6 +185,7 @@ struct DramaPage: Sendable {
 }
 
 enum HomeChannel: String, CaseIterable, Sendable {
+    case ai = "ai_series"
     case liveAction = "live_action"
     case comic
     case recommendation = "guess"
@@ -193,6 +194,7 @@ enum HomeChannel: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
+        case .ai: "AI剧"
         case .liveAction: "真人剧"
         case .comic: "漫剧"
         case .recommendation: "推荐"
@@ -267,10 +269,6 @@ enum PlayerAspectMode: String, CaseIterable, Sendable {
 
     func store(in defaults: UserDefaults) {
         defaults.set(rawValue, forKey: "playerAspectMode")
-    }
-
-    func effective(commentsVisible: Bool, pictureInPicture: Bool) -> Self {
-        commentsVisible || pictureInPicture ? .fit : self
     }
 }
 
@@ -360,11 +358,6 @@ struct PlayerGestureSettings: Equatable, Sendable {
     static let middleVerticalKey = "playerGestureMiddleVertical"
     static let rightVerticalKey = "playerGestureRightVertical"
     static let horizontalKey = "playerGestureHorizontal"
-
-    var hasAnyEnabled: Bool {
-        leftVertical != .none || middleVertical != .none || rightVertical != .none || horizontal != .none
-    }
-
     static func load(from defaults: UserDefaults) -> PlayerGestureSettings {
         let left = LandscapeVerticalGesture.fromStored(defaults.string(forKey: leftVerticalKey), default: .brightness)
         let right = LandscapeVerticalGesture.fromStored(defaults.string(forKey: rightVerticalKey), default: .volume)

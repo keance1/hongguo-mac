@@ -5,16 +5,14 @@ import SwiftUI
 
 /// Warm cinema hero gradient tokens tuned for light and dark appearance modes.
 enum EditorialPalette {
-    static func heroSelection(_ theme: ThemeColors) -> Color {
-        theme.dark ? theme.accent.opacity(0.16) : .white
+    /// 英雄区标题色：浅色模式英雄区是主题色到白的渐变，改用深色字。
+    static func heroInk(_ theme: ThemeColors) -> Color {
+        theme.dark ? .white : theme.ink
     }
 
-    static func heroSelectionInk(_ theme: ThemeColors) -> Color {
-        theme.dark ? theme.accent : Color(hex: 0xA8321B)
-    }
-
-    static func heroControl(_ theme: ThemeColors) -> Color {
-        Color.white.opacity(theme.dark ? 0.08 : 0.16)
+    /// 英雄区副标题色。
+    static func heroSubtleInk(_ theme: ThemeColors) -> Color {
+        theme.dark ? Color.white.opacity(0.78) : theme.muted
     }
 
     static func cardBorder(dark: Bool) -> Color {
@@ -25,60 +23,44 @@ enum EditorialPalette {
         theme.accent.opacity(theme.dark ? 0.42 : 0.34)
     }
 
-    static func rankMedalColor(_ rank: Int, dark: Bool) -> Color {
-        switch rank {
-        case 1: return dark ? Color(hex: 0xF0A838) : Color(hex: 0xC78316)
-        case 2: return dark ? Color(hex: 0xB0B6C0) : Color(hex: 0x78808C)
-        case 3: return dark ? Color(hex: 0xD48B56) : Color(hex: 0xB56432)
-        default: return dark ? Color.white.opacity(0.55) : Color(hex: 0x786E67)
-        }
+    /// 榜单名次数字：前 3 名用主题色，其余用次要文字色，避免金银铜额外色相。
+    static func rankMedalColor(_ rank: Int, theme: ThemeColors) -> Color {
+        rank <= 3 ? theme.accent : theme.muted
     }
 }
 
 /// Spring sliding-pill segmented tab bar (mirrors Android TabMotion.kt `slidingPill`).
+/// 规则：普通分段用胶囊 + 强调色实心选中；`.rounded` 用圆角矩形轨道与选项；`.settings` 为描边选中样式。
 struct EditorialSlidingPillBar<Item: Hashable>: View {
     let items: [Item]
     @Binding var selection: Item
     let title: (Item) -> String
     var style: PillStyle = .surface
     var equalWidth: Bool = false
+    /// 未选中态改次要按钮描边样式（播放页浮窗内用）。
+    var idleStroke: Bool = false
 
     enum PillStyle {
         case surface
         case hero
+        /// 头像区/英雄区上的圆角矩形分段（比胶囊更方）。
+        case rounded
+        /// 标签样式：胶囊标签，选中强调色实心，未选中填充底 + 细分隔线，无外层轨道。
+        case tag
+        /// 设置页/侧栏内使用的中性轨道。
+        case sidebar
+        /// 设置页选项：与倍速浮窗预览按钮一致的描边选中样式。
+        case settings
+        /// 组内规则：选中次要按钮（淡底 + 主题色字），未选中主要按钮（无填充 + 浅描边）。
+        case primary
     }
 
     @EnvironmentObject private var model: AppModel
-    @Namespace private var namespace
 
     var body: some View {
         let theme = model.appearance
-        let trackFill: Color = {
-            switch style {
-            case .surface: return model.appearance.soft
-            case .hero: return Color.black.opacity(0.22)
-            }
-        }()
-        let pillFill: Color = {
-            switch style {
-            case .surface: return model.appearance.surface
-            case .hero: return EditorialPalette.heroSelection(theme)
-            }
-        }()
-        let activeInk: Color = {
-            switch style {
-            case .surface: return model.appearance.accent
-            case .hero: return EditorialPalette.heroSelectionInk(theme)
-            }
-        }()
-        let inactiveInk: Color = {
-            switch style {
-            case .surface: return model.appearance.muted
-            case .hero: return theme.dark ? theme.ink.opacity(0.80) : .white.opacity(0.90)
-            }
-        }()
-
-        HStack(spacing: 2) {
+        let itemShape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+        HStack(spacing: 8) {
             ForEach(items, id: \.self) { item in
                 let active = item == selection
                 Button {
@@ -87,39 +69,20 @@ struct EditorialSlidingPillBar<Item: Hashable>: View {
                     }
                 } label: {
                     Text(title(item))
-                        .font(.system(size: 13.5, weight: active ? .bold : .medium))
-                        .foregroundStyle(active ? activeInk : inactiveInk)
+                        .font(.subheadline.weight(active ? .semibold : .medium))
+                        .foregroundStyle(active ? theme.onAccent : theme.accent)
                         .lineLimit(1)
                         .frame(maxWidth: equalWidth ? .infinity : nil)
                         .padding(.horizontal, equalWidth ? 8 : 13)
-                        .frame(minHeight: 34)
-                        .background {
-                            if active {
-                                Capsule()
-                                    .fill(pillFill)
-                                    .overlay {
-                                        if style == .hero && theme.dark {
-                                            Capsule().strokeBorder(EditorialPalette.accentBorder(theme))
-                                        }
-                                    }
-                                    .shadow(color: .black.opacity(style == .surface ? (model.appearance.dark ? 0.22 : 0.08) : 0.14), radius: 4, y: 1)
-                                    .matchedGeometryEffect(id: "editorialSlidingPill", in: namespace)
-                            }
-                        }
-                        .contentShape(Capsule())
+                        .padding(.vertical, 9)
+                        .background(active ? theme.accent : (idleStroke ? Color.clear : theme.soft), in: itemShape)
+                        .overlay(itemShape.stroke(idleStroke && !active ? theme.accent : Color.clear, lineWidth: 1))
+                        .contentShape(itemShape)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-        .padding(3)
-        .background(trackFill, in: Capsule())
-        .overlay(
-            Capsule().stroke(
-                style == .surface ? EditorialPalette.cardBorder(dark: model.appearance.dark) : Color.white.opacity(0.14),
-                lineWidth: 0.8
-            )
-        )
     }
 }
 
@@ -176,43 +139,39 @@ struct DiscoverQuickEntryCard: View {
 }
 
 /// Compact rounded capsule chip used for inline Discover tags and actor sub-boards.
+/// 筛选标签用胶囊，选中项以强调色实心填充。
 struct EditorialTagChip: View {
     let title: String
     let selected: Bool
     var leadingSymbol: String? = nil
     var badgeCount: Int = 0
+    /// 紧凑模式：供内容页筛选栏一行 6 个小按钮使用。
+    var compact: Bool = false
     let action: () -> Void
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        Button(action: action) {
+        let shape = RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous)
+        return Button(action: action) {
             HStack(spacing: 5) {
                 if let leadingSymbol {
                     Image(systemName: leadingSymbol)
                         .font(.system(size: 12, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .font(.system(size: compact ? 12 : 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(compact ? 0.8 : 1)
                 if badgeCount > 0 {
                     Text("\(badgeCount)")
                         .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1.5)
-                        .background(model.appearance.accent, in: Capsule())
                 }
             }
-            .foregroundStyle(selected ? model.appearance.accent : model.appearance.muted)
-            .padding(.horizontal, 13)
-            .frame(minHeight: 34)
-            .background(selected ? model.appearance.accent.opacity(model.appearance.dark ? 0.18 : 0.11) : model.appearance.surface, in: Capsule())
-            .overlay(
-                Capsule().stroke(
-                    selected ? EditorialPalette.accentBorder(model.appearance) : EditorialPalette.cardBorder(dark: model.appearance.dark),
-                    lineWidth: 1
-                )
-            )
+            .foregroundStyle(selected ? model.appearance.onAccent : model.appearance.accent)
+            .padding(.horizontal, compact ? 10 : 13)
+            .frame(minHeight: compact ? 28 : 34)
+            .background(selected ? model.appearance.accent : model.appearance.soft, in: shape)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -275,39 +234,37 @@ struct EditorialPosterTile: View {
     }
 }
 
+/// 子页面头部背景：与右侧内容区共用同一背景色，深浅色模式一致。
 struct EditorialHeroBackground: View {
     let theme: ThemeColors
-    var glowRadius: CGFloat = 220
 
     var body: some View {
-        let colors = theme.dark ? [theme.soft, theme.background] : [Color(hex: 0xB8321A), Color(hex: 0xE25B33)]
-        let glow = theme.dark ? theme.accent.opacity(0.10) : Color(hex: 0xFFB078).opacity(0.32)
-        ZStack {
-            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [glow, .clear], center: .topTrailing, startRadius: 8, endRadius: glowRadius)
-        }
-        .ignoresSafeArea(edges: .top)
+        theme.background.ignoresSafeArea(edges: .top)
     }
 }
 
 struct EditorialHeroIcon: View {
     let symbol: String
     let size: CGFloat
+    /// 放在无底色的页面上时改用主题墨色与浅底，避免浅色模式下白图标不可见。
+    var onPlainBackground: Bool = false
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         let theme = model.appearance
         Image(systemName: symbol)
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(theme.dark ? theme.ink : .white)
+            .foregroundStyle(onPlainBackground ? theme.ink : EditorialPalette.heroInk(theme))
             .frame(width: 36, height: 36)
-            .background(EditorialPalette.heroControl(theme), in: Circle())
     }
 }
 
 /// Shared navigation and tab header for Rank and New Drama Calendar.
 struct EditorialHeroHeader<Center: View, Trailing: View, Bottom: View>: View {
     let onBack: () -> Void
+    var showsBack: Bool = true
+    var showsBackground: Bool = true
+    var horizontalPadding: CGFloat = 16
     private let center: () -> Center
     private let trailing: () -> Trailing
     private let bottom: () -> Bottom
@@ -315,11 +272,17 @@ struct EditorialHeroHeader<Center: View, Trailing: View, Bottom: View>: View {
 
     init(
         onBack: @escaping () -> Void,
+        showsBack: Bool = true,
+        showsBackground: Bool = true,
+        horizontalPadding: CGFloat = 16,
         @ViewBuilder center: @escaping () -> Center,
         @ViewBuilder trailing: @escaping () -> Trailing,
         @ViewBuilder bottom: @escaping () -> Bottom
     ) {
         self.onBack = onBack
+        self.showsBack = showsBack
+        self.showsBackground = showsBackground
+        self.horizontalPadding = horizontalPadding
         self.center = center
         self.trailing = trailing
         self.bottom = bottom
@@ -329,11 +292,13 @@ struct EditorialHeroHeader<Center: View, Trailing: View, Bottom: View>: View {
         VStack(spacing: 12) {
             ZStack {
                 HStack {
-                    Button(action: onBack) {
-                        EditorialHeroIcon(symbol: "chevron.left", size: 16)
+                    if showsBack {
+                        Button(action: onBack) {
+                            EditorialHeroIcon(symbol: "chevron.left", size: 16)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("返回")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回")
 
                     Spacer()
 
@@ -341,16 +306,18 @@ struct EditorialHeroHeader<Center: View, Trailing: View, Bottom: View>: View {
                 }
 
                 center()
-                    .padding(.horizontal, 46)
+                    .padding(.horizontal, showsBack ? 46 : 0)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, horizontalPadding)
 
             bottom()
         }
         .padding(.top, 8)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity)
-        .background { EditorialHeroBackground(theme: model.appearance) }
+        .background {
+            if showsBackground { EditorialHeroBackground(theme: model.appearance) }
+        }
     }
 }
 
@@ -375,12 +342,8 @@ struct EditorialRankPosterStrip: View {
     @EnvironmentObject private var model: AppModel
 
     private func numeralColor(at index: Int) -> Color {
-        switch index {
-        case 0: return Color(hex: 0xFF8B74)
-        case 1: return Color(hex: 0xFBBF24)
-        case 2: return Color(hex: 0xE2E8F0)
-        default: return Color.white.opacity(0.90)
-        }
+        // 排行数字压在封面暗色渐层上，统一白色避免引入额外色相。
+        index < 3 ? Color.white.opacity(0.95) : Color.white.opacity(0.72)
     }
 
     var body: some View {

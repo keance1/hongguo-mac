@@ -27,40 +27,28 @@ struct WatchStatsReader<Content: View>: View {
     }
 }
 
-struct WatchStatsView: View {
-    @EnvironmentObject private var model: AppModel
+/// 宽屏下让两栏卡片等高：取两栏自然高度的较大值，再同时以该高度摆放。
+struct EqualHeightColumns: Layout {
+    var spacing: CGFloat = 20
 
-    var body: some View {
-        WatchStatsReader { snapshot, today in
-            GeometryReader { geometry in
-                let size = geometry.size
-                let wide = size.width >= 640 || (size.width >= 600 && size.width > size.height)
-                let width = max(1, wide ? (size.width - 60) / 2 : size.width - 40)
-                let layout = wide
-                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
-                    : AnyLayout(VStackLayout(spacing: 16))
-                ScrollView {
-                    layout {
-                        WatchSummaryCard(snapshot: snapshot, today: today, colors: model.appearance)
-                            .frame(width: width)
-                        WatchHeatmapCard(
-                            snapshot: snapshot, today: today, dates: watchHeatmapDates(today: today),
-                            colors: model.appearance, width: width,
-                            maxCell: wide ? min(28, max(14, (size.height - 200) / 7)) : 28
-                        )
-                        .frame(width: width)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 20)
-                }
-            }
+    private func columnWidth(_ total: CGFloat, count: Int) -> CGFloat {
+        max(1, (total - spacing * CGFloat(max(0, count - 1))) / CGFloat(max(1, count)))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        let each = columnWidth(width, count: subviews.count)
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: each, height: nil)).height }
+        return CGSize(width: width, height: heights.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let each = columnWidth(bounds.width, count: subviews.count)
+        var x = bounds.minX
+        for subview in subviews {
+            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: each, height: bounds.height))
+            x += each + spacing
         }
-        .appBackground(model.appearance)
-        .tint(model.appearance.accent)
-        .navigationTitle("观看统计")
-        .navigationBarTitleDisplayMode(.inline)
-        .secondaryPage()
     }
 }
 
@@ -74,9 +62,10 @@ private func weekday(_ date: Date) -> String {
     return ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][index]
 }
 
-private struct WatchSummaryCard: View {
+struct WatchSummaryCard: View {
     let snapshot: WatchStatsSnapshot
     let today: Date
+    let dates: [Date]
     let colors: ThemeColors
 
     private var todayDuration: AttributedString {
@@ -113,14 +102,27 @@ private struct WatchSummaryCard: View {
                 HStack(spacing: 8) { metrics(inRow: true) }
                 VStack(spacing: 8) { metrics(inRow: false) }
             }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("观剧小结")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(colors.muted)
+                Text(watchReflection(snapshot: snapshot, today: today, dates: dates))
+                    .font(.footnote)
+                    .lineSpacing(3)
+                    .foregroundStyle(colors.ink.opacity(0.86))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("watchStats.reflection")
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(colors.ink)
         .padding(16)
         .background(
             LinearGradient(colors: [colors.surface, colors.soft], startPoint: .bottomLeading, endPoint: .topTrailing),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(colors.separator, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -146,7 +148,7 @@ private struct WatchSummaryCard: View {
     }
 }
 
-private struct WatchHeatmapCard: View {
+struct WatchHeatmapCard: View {
     let snapshot: WatchStatsSnapshot
     let today: Date
     let dates: [Date]
@@ -161,14 +163,14 @@ private struct WatchHeatmapCard: View {
     private var last: Int { dates.lastIndex(where: { $0 <= today }) ?? 0 }
     private var selected: Int { picked.flatMap { dates.firstIndex(of: $0) } ?? last }
 
-    private func heatColor(_ level: Int) -> Color {
-        switch level {
-        case 1: return colors.accent.opacity(0.24)
-        case 2: return colors.accent.opacity(0.46)
-        case 3: return colors.accent.opacity(0.72)
-        case 4: return colors.accent
-        default: return colors.ink.opacity(0.08)
-        }
+    /// 基线：仅统计过去有观看记录的日子（排除未过完的今天），样本不足 3 天时退回固定分档。
+    private var baseline: Int64? {
+        watchHeatBaseline(dates.filter { $0 < today }.map { snapshot.millis(on: $0) })
+    }
+
+    private func heatColor(_ millis: Int64) -> Color {
+        let intensity = watchHeatIntensity(millis, baseline: baseline)
+        return intensity <= 0 ? colors.ink.opacity(0.08) : colors.accent.opacity(intensity)
     }
 
     var body: some View {
@@ -177,7 +179,7 @@ private struct WatchHeatmapCard: View {
                 Text("观看热力图").font(.headline).accessibilityIdentifier("watchStats.heatmap")
                 Spacer(minLength: 6)
                 if selected == last {
-                    Text("近 16 周").font(.caption).foregroundStyle(colors.muted)
+                    Text("近 \(weeks) 周").font(.caption).foregroundStyle(colors.muted)
                 } else {
                     Button("回到今天") { picked = nil }
                         .font(.subheadline.weight(.semibold))
@@ -194,7 +196,9 @@ private struct WatchHeatmapCard: View {
         .foregroundStyle(colors.ink)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(colors.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(colors.separator, lineWidth: 1))
         .onChange(of: today) { _ in picked = nil }
     }
 
@@ -227,6 +231,7 @@ private struct WatchHeatmapCard: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(colors.muted)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     @ViewBuilder
@@ -238,7 +243,7 @@ private struct WatchHeatmapCard: View {
             let millis = snapshot.millis(on: date)
             Button { picked = date } label: {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(heatColor(watchHeatLevel(millis)))
+                    .fill(heatColor(millis))
                     .padding(isSelected ? 2.5 : 1.5)
                     .frame(width: cell, height: cell)
                     .overlay {
@@ -258,17 +263,33 @@ private struct WatchHeatmapCard: View {
     }
 
     private var legend: some View {
-        HStack(spacing: 4) {
-            Text("\(monthDay(dates[0])) – \(monthDay(today))")
-            Spacer(minLength: 0)
-            Text("少")
-            ForEach(0...4, id: \.self) { level in
-                RoundedRectangle(cornerRadius: 2).fill(heatColor(level)).frame(width: 10, height: 10)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text("\(monthDay(dates[0])) – \(monthDay(today))")
+                Spacer(minLength: 0)
+                Text("少")
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [colors.accent.opacity(0.22), colors.accent.opacity(0.74), colors.accent],
+                        startPoint: .leading, endPoint: .trailing
+                    ))
+                    .frame(width: 54, height: 10)
+                Text("多")
             }
-            Text("多")
+            .font(.caption2)
+            .foregroundStyle(colors.muted)
+            if let baseline {
+                Text("以近 \(weeks) 周有观看日的中位数 \(formatWatchDuration(baseline)) 为基线")
+                    .font(.caption2)
+                    .foregroundStyle(colors.muted)
+                    .accessibilityIdentifier("watchStats.baseline")
+            } else {
+                Text("有观看的日期不足 3 天，暂按 10 / 30 / 60 分钟分档")
+                    .font(.caption2)
+                    .foregroundStyle(colors.muted)
+                    .accessibilityIdentifier("watchStats.baseline")
+            }
         }
-        .font(.caption2)
-        .foregroundStyle(colors.muted)
     }
 
     private var dayPicker: some View {

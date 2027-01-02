@@ -11,8 +11,39 @@ import Foundation
         let args = CommandLine.arguments
         precondition(args.count == 3)
         let directory = URL(fileURLWithPath: args[2], isDirectory: true)
-        let archive = OfflineArchive(root: directory.appendingPathComponent("archive", isDirectory: true))
+        let media = directory.appendingPathComponent("archive", isDirectory: true)
+        let store = directory.appendingPathComponent("store", isDirectory: true)
+        let archive = OfflineArchive(mediaRoot: media, storeRoot: store)
+        let fm = FileManager.default
         let source = directory.appendingPathComponent("fixture.mp4")
+
+        if args[1] == "migrate" {
+            let legacy = directory.appendingPathComponent("legacy", isDirectory: true)
+            let legacyStore = directory.appendingPathComponent("legacy-store", isDirectory: true)
+            let legacyEntry = SavedEpisode(drama: drama, episode: episode, definition: "720p", bytes: Int64(video.count), saved: Date())
+            let folder = legacy.appendingPathComponent(legacyEntry.id, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try video.write(to: folder.appendingPathComponent("episode.mp4"))
+            try JSONEncoder().encode(legacyEntry).write(to: folder.appendingPathComponent("info.json"))
+            try Data("[]".utf8).write(to: legacy.appendingPathComponent("queue.json"))
+
+            OfflineArchive.migrateLegacy(legacyRoot: legacy, storeRoot: legacyStore)
+            let remaining = try fm.contentsOfDirectory(atPath: legacy.path)
+            precondition(remaining == [legacyEntry.fileName ?? "本机存储测试 第1集.mp4"], "Legacy hash folder and info.json must be removed")
+            let migratedStore = try fm.contentsOfDirectory(atPath: legacyStore.path)
+            precondition(Set(migratedStore) == Set(["index.json", "queue.json"]), "Legacy queue and new index must live in store")
+            let migrated = OfflineArchive(mediaRoot: legacy, storeRoot: legacyStore)
+            let loaded = try migrated.list()
+            precondition(loaded.count == 1 && loaded[0].id == legacyEntry.id)
+            precondition(loaded[0].fileName == "本机存储测试 第1集.mp4" && loaded[0].directoryPath == legacy.path)
+            let data = try Data(contentsOf: migrated.movie(loaded[0]))
+            precondition(data == video && migrated.exists(loaded[0]))
+            try migrated.remove(loaded[0])
+            let final = try fm.contentsOfDirectory(atPath: legacy.path)
+            precondition(final.isEmpty)
+            print("PASS offline archive: legacy hash folders migrate to media-only layout with queue moved to store")
+            return
+        }
         if args[1] == "write" {
             let empty = try archive.list()
             precondition(empty.isEmpty)
@@ -20,9 +51,14 @@ import Foundation
             let entry = try archive.store(source, drama: drama, episode: episode, definition: "720p")
             precondition(entry.id == SavedEpisode.key(drama.id, episode.id) && archive.exists(entry))
             precondition(entry.bytes == Int64(video.count) && entry.definition == "720p")
-            try FileManager.default.removeItem(at: source)
+            precondition(entry.fileName == "本机存储测试 第1集.mp4" && entry.directoryPath == media.path)
+            try fm.removeItem(at: source)
             precondition(archive.exists(entry), "The downloaded episode must be independent of its source cache")
-            print("PASS offline archive: store a separate copy and preserve it after source removal")
+            let mediaFiles = try fm.contentsOfDirectory(atPath: media.path)
+            precondition(mediaFiles == [entry.fileName!], "Media directory must contain only the episode file")
+            let storeFiles = try fm.contentsOfDirectory(atPath: store.path)
+            precondition(storeFiles.contains("index.json"), "Index must live in the store directory")
+            print("PASS offline archive: store a separate copy with readable media name, metadata kept outside media directory")
             return
         }
         precondition(args[1] == "restart")
@@ -38,7 +74,7 @@ import Foundation
         precondition(updated.count == 1 && updated[0].id == loaded[0].id && updated[0].definition == "1080p")
         precondition(entry.bytes == Int64(replacement.count) && archive.exists(entry))
         let sibling = try archive.store(source, drama: drama, episode: other, definition: "1080p")
-        let fm = FileManager.default
+        precondition(sibling.fileName == "本机存储测试 第2集.mp4")
         try Data().write(to: source)
         do {
             _ = try archive.store(source, drama: drama, episode: episode, definition: "broken")
@@ -46,8 +82,9 @@ import Foundation
         } catch is CocoaError {}
         let unchanged = try Data(contentsOf: archive.movie(entry))
         precondition(unchanged == replacement)
-        let folders = try fm.contentsOfDirectory(atPath: archive.root.path)
-        precondition(Set(folders) == Set([entry.id, sibling.id]), "Abandoned staging directories")
+        let files = try fm.contentsOfDirectory(atPath: media.path)
+        precondition(Set(files) == Set([entry.fileName!, sibling.fileName!]), "Media directory must only contain published media files")
+        precondition(!files.contains { $0.hasSuffix(".json") || $0.hasSuffix(".part") }, "No metadata or staging leftovers in media directory")
         print("PASS offline archive: cross-process restore, replacement, failed replacement and staging cleanup")
 
         try fm.removeItem(at: archive.movie(sibling))
@@ -60,8 +97,24 @@ import Foundation
         let truncated = try archive.list()
         precondition(!archive.exists(entry) && truncated.isEmpty)
         try archive.remove(entry)
-        let final = try fm.contentsOfDirectory(atPath: archive.root.path)
+        let final = try fm.contentsOfDirectory(atPath: media.path)
         precondition(final.isEmpty)
         print("PASS offline archive: missing and truncated files, repeated removal and sibling isolation")
+
+        // 用户在下载目录里已有同名文件时，不能覆盖，下载自动换名。
+        let userFile = media.appendingPathComponent("本机存储测试 第1集.mp4")
+        let userData = Data("user-owned".utf8)
+        try userData.write(to: userFile)
+        try video.write(to: source)
+        let collided = try archive.store(source, drama: drama, episode: episode, definition: "720p")
+        precondition(collided.fileName == "本机存储测试 第1集 (2).mp4", "Collision must pick a new name")
+        let userAfterStore = try Data(contentsOf: userFile)
+        let downloaded = try Data(contentsOf: archive.movie(collided))
+        precondition(userAfterStore == userData, "User file must not be overwritten")
+        precondition(downloaded == video)
+        try archive.remove(collided)
+        let userAfterRemove = try Data(contentsOf: userFile)
+        precondition(userAfterRemove == userData, "Removing an episode must not delete the user's file")
+        print("PASS offline archive: existing user files are never overwritten or removed")
     }
 }
