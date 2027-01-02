@@ -59,7 +59,6 @@ private struct HomeExposureEffect: ViewModifier {
     @State private var scores = [String: Double]()
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("hasChosenTheme") private var hasChosenTheme = false
     @ObservedObject private var account = AccountService.shared
 
     private struct Target: Equatable {
@@ -69,7 +68,7 @@ private struct HomeExposureEffect: ViewModifier {
     }
 
     private var target: Target? {
-        guard let pager, !ids.isEmpty, scenePhase == .active, hasChosenTheme,
+        guard let pager, !ids.isEmpty, scenePhase == .active,
               model.tabSelection.index == 0, model.playback == nil,
               model.openingDramaID == nil, model.openError == nil,
               account.guessOwner == pager.owner, account.guessHistoryKey == pager.historyKey else { return nil }

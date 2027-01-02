@@ -6,12 +6,14 @@ struct MyView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var account = AccountService.shared
+    @State private var showLogin = false
 
     private var visibleHistory: [LibraryEntry] {
         library.visibleHistory(owner: account.historyOwner, cloud: account.history)
     }
 
     var body: some View {
+        ZStack {
         GeometryReader { geometry in
             let wide = geometry.size.width >= 640 || (geometry.size.width >= 600 && geometry.size.width > geometry.size.height)
             let contentWidth = max(1, geometry.size.width - 40)
@@ -25,24 +27,40 @@ struct MyView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     TabHeader(title: "我的") {
-                        #if !targetEnvironment(macCatalyst)
-                        NavigationLink { SettingsView() } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "gearshape")
-                                    .font(.system(size: 14, weight: .semibold))
-                                Text("设置")
-                                    .font(.subheadline.weight(.semibold))
+                        HStack(spacing: 10) {
+                            if !account.authenticated {
+                                Button { showLogin = true } label: {
+                                    Text("登录")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(model.appearance.onAccent)
+                                        .padding(.horizontal, 16)
+                                        .frame(minHeight: 36)
+                                        .background(model.appearance.accent, in: RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                                        .contentShape(RoundedRectangle(cornerRadius: AppButtonRadius.regular, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("登录红果账号")
+                                .accessibilityIdentifier("my.login")
                             }
-                            .foregroundStyle(model.appearance.accent)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            #if !targetEnvironment(macCatalyst)
+                            NavigationLink { SettingsView() } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "gearshape")
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text("设置")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .foregroundStyle(model.appearance.accent)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 36)
+                                .background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("设置")
+                            .accessibilityIdentifier("my.settings")
+                            #endif
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("设置")
-                        .accessibilityIdentifier("my.settings")
-                        #endif
                     }
 
                     if wide {
@@ -98,6 +116,18 @@ struct MyView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 20)
             }
+        }
+        if showLogin {
+            Color.black.opacity(0.35).ignoresSafeArea()
+                .contentShape(Rectangle())
+                .accessibilityHidden(true)
+            AccountLoginCard(model: model, onClose: { showLogin = false }, scrolls: false)
+                .frame(width: 480)
+                .background(model.appearance.background)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(model.appearance.separator, lineWidth: 1))
+                .shadow(color: .black.opacity(0.30), radius: 26, y: 10)
+        }
         }
         .navigationTitle("我的")
         .appBackground(model.appearance)

@@ -5,10 +5,6 @@ import UIKit
 enum AppTheme: String, CaseIterable, Identifiable {
     case warm, immersive, cards
     var id: String { rawValue }
-    var name: String { switch self { case .warm: return "暖白精修"; case .immersive: return "沉浸暗场"; case .cards: return "内容卡片" } }
-    var subtitle: String { switch self { case .warm: return "温暖留白，轻松发现好故事"; case .immersive: return "竖屏刷剧，一屏一部好剧"; case .cards: return "榜单与卡片，丰富而有序" } }
-    /// The natural mode before the user picks one: 沉浸暗场 is dark, the others light.
-    var defaultDark: Bool { self == .immersive }
     func colors(dark: Bool, accent: Color? = nil) -> ThemeColors { ThemeColors(style: self, dark: dark, accent: accent) }
 }
 

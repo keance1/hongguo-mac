@@ -1,35 +1,39 @@
-<div align="center">
+<p align="center">
+  <img src="distribution/icon.png" width="112" alt="有个果 logo">
+</p>
 
-<img src="distribution/icon.png" width="112" alt="有个果 logo">
+<h1 align="center">有个果 · Mac 版</h1>
 
-# 有个果 · Mac 版
+<p align="center"><strong>为桌面提供更好体验。</strong></p>
 
-**把红果短剧搬进 Mac：原生 SwiftUI + AVFoundation 的 Mac Catalyst 桌面客户端。**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue" alt="License"></a>
+  <a href="#mac-版特性"><img src="https://img.shields.io/badge/macOS-14.0%2B%20Catalyst-000000?logo=apple&logoColor=white" alt="macOS"></a>
+  <a href="https://github.com/OOIUa/hongguo-ios"><img src="https://img.shields.io/badge/upstream-OOIUa%2Fhongguo--ios-F15A2B" alt="Upstream"></a>
+</p>
 
-[![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](LICENSE) [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Catalyst-000000?logo=apple&logoColor=white)](#mac-版特性) [![Upstream](https://img.shields.io/badge/upstream-OOIUa%2Fhongguo--ios-F15A2B)](https://github.com/OOIUa/hongguo-ios)
-
-[Mac 版特性](#mac-版特性) · [构建](#构建mac) · [Hammerspoon 模块](#hammerspoon-模块可选) · [功能一览](#功能一览)
-
-</div>
+<p align="center">
+  <a href="#mac-版特性">Mac 版特性</a> · <a href="#构建mac">构建</a> · <a href="#hammerspoon-模块可选">Hammerspoon 模块</a> · <a href="#功能一览">功能一览</a> · <a href="#快速上手">快速上手</a>
+</p>
 
 > **声明**：本项目是第三方非官方客户端，与红果短剧官方无关，未获官方授权或认可。仓库与发布物**只包含客户端代码，不包含任何视频文件或视频内容**，播放内容均实时来自公开网络接口；仅供学习与技术交流，请勿用于商业用途。按 GPL-3.0-only 分发，基于 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 修改（修改清单与日期见 [docs/mac-catalyst.md](docs/mac-catalyst.md) 与 git 历史）。
 
 ## Mac 版特性
 
-本仓库是 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)（iOS 原生客户端，GPL-3.0-only）的 **Mac Catalyst 修改版**，不是 PlayCover 虚拟机、也不是 Harbor 包装壳，是直接以 Catalyst 编出的 arm64 原生 Mac app。
+本仓库是 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)（iOS 原生客户端，GPL-3.0-only）的 **桌面优化版**，是直接以 Catalyst 编出的 arm64 原生 Mac app。为桌面体验重做了多处样式与布局（侧边栏、控制层、浮层、设置窗口等）。
 
-| 项 | 内容 |
-| --- | --- |
-| 最低系统 | macOS 14.0（Catalyst），Bundle ID `com.ooiua.hongguo.ios`，ad hoc 签名 |
-| 播放页窗口比例 | 播放页按视频真实比例自动贴合（横竖版都认），其他页面不执行；由可选 Hammerspoon 模块驱动 |
-| 控制层 | 单击播放/暂停、悬停显隐、暂停常驻、静止 2 秒隐藏；移除亮度/锁定/音量侧栏与 iOS 状态栏 |
-| 浮层 | 系统 sheet 改为自绘浮层（角落弹出、统一底色 + 三层阴影，视频不模糊） |
-| 播放控制 | 「播放控制」菜单：⌥↑/⌥↓ 换集、⌥←/⌥→ 快退/快进（轻点 3 秒、按住 10 秒）、⌥Space 暂停、Esc 返回首页（可配合 Google 遥控器使用） |
-| 滚轮翻页 | 加阈值与冷却（首页 4→20 / 0.45s，播放页 28→48 / 0.45s），一格不连跳多个视频 |
-| 账号 | ad hoc 签名下钥匙串不可用，设备密钥改由 `IOPlatformUUID` + HKDF-SHA256 派生（不落盘） |
-| 设置窗口 | 独立设置窗口（⌘,）：账号、通用、快捷键、统计、下载、存储、关于；重复打开自动前置，主窗口关闭时一并关闭 |
-| 快捷键 | 置顶 ⇧⌘P、全屏 ⌃⌘F、放大 ⌘=、缩小 ⌘-、沉浸 / 传统模式切换 ⇧⌘T，可在设置 → 快捷键自定义 |
-| 图标 | 自绘低多边形山楂图标 |
+| 项           | 内容                                                                                                                                              |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 最低系统 | macOS 14.0（Catalyst），Bundle ID `com.ooiua.hongguo.ios`，ad hoc 签名（未公证）：首次打开请「右键 → 打开」；若提示无法验证，到「系统设置 → 隐私与安全性 → 仍要打开」 |
+| 侧边栏 | 桌面端左侧边栏替代底部标签栏：推荐、内容、发现、片单、我的；支持折叠（⌘\） |
+| 播放模式        | 传统模式：推荐页内嵌播放；沉浸模式：无边框播放                                                                                                                         |
+| 播放页窗口比例     | 仅沉浸播放页由可选 Hammerspoon 模块按视频真实画面比例自动贴合（进入时只缩不放大；手动拖窗口按改动的宽 / 高等比贴合，宽高同时改以宽为主）；设置 → 通用 → 播放提供「自动贴合」「自动居中」独立开关                                     |
+| 控制层（桌面体验优化） | 单击播放 / 暂停、悬停显隐、暂停常驻、静止隐藏；底栏含上一集 / 播放 / 下一集、弹幕、倍速、选集、沉浸 / 传统切换、缩小 / 放大窗口（×0.8 / ×1.2）、全屏；顶栏含置顶、定时徽章、更多设置                                         |
+| 浮层（桌面体验优化）  | 自绘浮窗：更多设置内联展开定时关闭 / 清晰度 / 下载 / 弹幕设置 / 投屏（DLNA）、小窗播放；倍速双样式（传统 / 刻度）；剧集详情、剧评与评论抽屉                                                                 |
+| 自定义主题色      | 深色 / 浅色外观可分别设置主题色：色板 + HSV 取色面板（色相 / 饱和度 / 明度滑条与 #RRGGBB 输入），实时预览                                                                               |
+| 快捷键         | 设置 → 快捷键可自定义（支持恢复默认）：上一集 ⌥↑、下一集 ⌥↓、快退 / 快进 3 秒 ⌥← / ⌥→、暂停 / 播放 ⌥Space、收藏本集 ⌘D、播放当前视频 ⌘↩、置顶 ⇧⌘P、全屏 ⌃⌘F、放大 ⌘=、缩小 ⌘-、沉浸 / 传统切换 ⇧⌘T、打开设置 ⌘,、侧边栏 ⌘\\ |
+| 设置窗口 | 独立设置窗口（⌘,）：账号、通用、快捷键、统计、下载、存储、关于；选项以「示意图 + 名称」预览卡片呈现（外观、播放模式、清晰度、倍速浮窗样式等），选中项主题色高亮 |
+| 图标          | 自绘低多边形山楂图标                                                                                                                                      |
 
 ## 构建（Mac）
 
@@ -46,7 +50,7 @@ cp -R /tmp/hg_dd/Build/Products/Release-maccatalyst/Hongguo.app /Applications/
 open /Applications/Hongguo.app
 ```
 
-`-disable-sandbox` 只在沙盒受限环境里编译 Swift 宏插件时才需要，普通终端可去掉。首次打开可能需要「右键 → 打开」。
+`-disable-sandbox` 只在沙盒受限环境里编译 Swift 宏插件时才需要，普通终端可去掉。首次打开可能需要「右键 → 打开」。版本号、build 与更新说明统一在 `Configuration/Release.json` 维护，工程由 `scripts/generate_project.py` 生成。
 
 ## Hammerspoon 模块（可选）
 
@@ -107,101 +111,51 @@ curl -L -o ~/.hammerspoon/modules/hongguo-aspect.lua \
    - 点菜单栏 Hammerspoon 图标 → **Console**，看是否出现 `[init] 加载失败 hongguo-aspect` 之类的 Lua 报错（多半是 `init.lua` 里多写或漏写了括号、引号）；
    - 修改 `init.lua` 后需要再次 **Reload Config** 才生效；只在推荐页不会贴合，要进入播放页。
 
-| 热键 | 作用 |
-| --- | --- |
-| `⌘⇧K` | 立刻按当前画面比例贴合 |
+| 热键            | 作用                               |
+| ------------- | -------------------------------- |
+| `⌘⇧K`         | 立刻按当前画面比例贴合                      |
 | `⌘⇧Y` / `⌘⇧X` | 窗口面积 ×1.2 / ÷1.2（保比例、居中、顶到最小尺寸停） |
-| `⌥⌘R` | 还原到上次贴合前的尺寸 |
-| `⌥⌘A` | 自动贴合开关 |
+| `⌥⌘R`         | 还原到上次贴合前的尺寸                      |
+| `⌥⌘A`         | 自动贴合开关                           |
 
-app 把当前视频画面尺寸写到 `/tmp/hongguo-player.txt`（`宽 高 是否在播放页`），模块每 0.3 秒读一次，几乎零开销；只在播放页生效，用户调整窗口大小停稳 0.5 秒后复贴，仅移动窗口不动作。设置里的「自动贴合」「自动居中」开关分别写入 `/tmp/hongguo-autofit.txt`、`/tmp/hongguo-autocenter.txt`（`1` 开 / `0` 关）。
+app 把当前视频画面尺寸写到 `/tmp/hongguo-player.txt`（`宽 高 是否在播放页`），模块每 0.3 秒读一次，几乎零开销；只在沉浸播放页生效，用户调整窗口大小停稳 0.5 秒后复贴，仅移动窗口不动作。设置里的「自动贴合」「自动居中」开关分别写入 `/tmp/hongguo-autofit.txt`、`/tmp/hongguo-autocenter.txt`（`1` 开 / `0` 关）。
 
 ## 功能一览
 
-*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
-
-| 功能 | 说明 |
-| --- | --- |
-| 首页与推荐 | 首页提供「真人剧」「漫剧」「推荐」三个频道，默认打开推荐。支持本机最近观看一键续播。沉浸暗场首页按观看历史试看，回滑恢复画面和进度，点剧名直达详情。首页下一部预加载默认开启，可在播放设置中关闭 |
-| 试看画幅 | 播放设置中的「首页画幅」可选自动适配、完整显示或等比铺满。默认自动适配，竖屏裁切超过 12% 时显示完整画面。正片画幅可在播放器「更多」中单独选择 |
-| 发现与搜索 | 左右滑动切换短剧、漫剧和 AI 剧，标题原地缩放。支持按条件筛选、按剧名或关键词搜索 |
-| 榜单与剧评 | 首页和榜单有评分时显示剧评分。演员榜可切换剧星榜、星光榜，点演员即可搜索作品。详情可查看分类标签、演员和剧评，点制作方可浏览其其他作品 |
-| 剧集详情 | 柔焦头图、左侧完整竖版海报（支持点开看原图）与右侧热度/收藏/剧评数据卡、简介、支持正/倒序切换的选集、相关作品与预约。宽屏并排显示资料与选集，旋转时保留选集位置 |
-| 创作者合集 | 搜索合集名称即可打开完整选集。收藏和历史保留合集名称，播放进度按分集记录 |
-| 多季选集 | 在详情、播放器和片单的选集面板切换已上线的剧季。开启自动连播后，首页试看和正片播完末集时可按下一季的进度续播。待上线的季可预约，无法确认相邻季号时不会自动跳季 |
-| 本机预约 | 未登录时可在预约榜、详情或选季面板预约。登录后合并查看本机与云端预约，各自独立取消。片单概览的「预约已上线」汇总已可观看的预约 |
-| 竖屏播放 | 顶部点剧名查看详情，底部可选集、开关弹幕和调倍速。原始比例下用模糊背景填充上下留白 |
-| 画面比例 | 在「更多」切换原始比例、等比铺满或拉伸填充。拉伸会保留完整画面，人物比例可能变化。评论和画中画保留原始比例 |
-| 下载管理 | 从详情页或播放页「更多设置 → 下载」选择集数和清晰度（可内联展开），在设置 → 下载 播放、重试或删除 |
-| 电视投屏 | 播放页「更多」提供 AirPlay 入口和 DLNA 电视控制。投屏期间请保持应用在前台 |
-| 边下边播 | 读取视频索引后即可起播，不等整集下完；拖动时按需补齐目标片段，已校验的分块缓存复用 |
-| 播放手势 | 轻点显示或隐藏控件；双击任意位置暂停或继续；长按临时加速（至少 2×），长按后左右拖动调整进度；竖屏上下滑动切集；双指外拉清屏 |
-| 横屏手势 | 默认左侧上下滑动调亮度、右侧调音量，左右滑动调进度。轻点画面可查看时间和电量 |
-| 播放控制 | 清晰度切换与默认清晰度设置（自动 / 480p / 720p / 1080p，缺档就近回退）、选集面板、无缝自动连播、可选下一集预加载。点击顶部剧名打开详情 |
-| 播放倍速 | 0.5× 到 3× 无级调节，支持 0.01× 微调和五个常用倍速。拖动时实时预览，松手保存。设置 → 通用 → 倍速 可选倍速浮窗样式（刻度 / 传统） |
-| 播放恢复 | 在线播放遇到临时错误时，按 3、6、12 秒依次尝试恢复。可立即重试或取消。手动暂停、退出播放、定时暂停后停止重试 |
-| 分集评论 | 首页试看和正片均可边看边读评论。竖屏从底部展开，横屏从右侧展开，轻点视频收起 |
-| 播放弹幕 | 支持官方表情与文字混排，可调密度、覆盖范围、字号、透明度与速度。20 赞起展示高赞角标。默认将 3 秒内的相同弹幕合并为一条并显示次数，可在弹幕设置中关闭 |
-| 全屏与小窗 | 播放页支持手动小窗（更多设置右上角或快捷键）；控制层底栏提供缩小 / 放大窗口、全屏与置顶按钮 |
-| 片单与历史 | 登录后按剧集合并展示本机与当前账号的收藏和历史。单集看完可从下一集续看，末集标记为已看完。在片单中移除历史只影响这台设备 |
-| 观看统计 | 设置 → 统计：今日、本周、连续观看天数与近 730 天时长；观看热力图按近 16 周逐日着色（基线取有观看日期的中位数时长，样本不足 3 天按 10 / 30 / 60 分钟分档），可点选日期查看当天时长；观剧小结结合今日时长与基线比例、连续天数、本周累计与近 16 周活跃天数生成。首页试看、全屏播放和画中画均按实际观看时间计入，数据仅存本机，可单独清空 |
-| 红果账号 | 设置 → 账号 → 账号状态卡片「登录」打开登录弹窗，支持手机验证码与扫码登录。可粘贴以 + 或 00 开头的国际号码，支持 18 个常用区号及自定义区号。账号收藏写入后回读核对，云进度上报默认关闭 |
-| 界面风格 | 暖白精修、沉浸暗场、内容卡片三种布局，浅色、深色或跟随系统 |
-| iPhone Duo | 用 iOS 27.1 以上 SDK 构建，展开后按内屏尺寸运行；海报网格随屏幕宽度增加列数 |
+| 功能    | 说明                                                                                                             |
+| ----- | -------------------------------------------------------------------------------------------------------------- |
+| 推荐与发现 | 推荐页按观看历史试看，沉浸模式一屏一部、上下切换；发现页支持短剧 / 漫剧 / AI 剧分类、筛选与搜索；榜单含剧评分与演员榜                                                |
+| 播放模式  | 传统模式在推荐页内嵌播放，不改变窗口；沉浸模式全屏播放，配合 Hammerspoon 按画面比例自动贴合；播放中可在控制层或快捷键切换                                            |
+| 剧集详情  | 海报、热度 / 收藏 / 剧评数据、简介、正倒序选集、多季切换、相关作品、剧评与预约；详情浮窗在播放页内直接展开                                                       |
+| 播放控制层 | 上一集 / 播放暂停 / 下一集、弹幕、倍速（0.5×–3×，0.01× 微调，传统 / 刻度两种浮窗样式）、选集、沉浸 / 传统切换、缩小 / 放大窗口、全屏、置顶窗口、定时关闭、小窗播放；静止自动隐藏，悬停显隐可配置 |
+| 更多设置  | 浮窗内直接展开定时关闭、清晰度（自动 / 480p / 720p / 1080p）、下载选集、弹幕设置（开关、合并相同弹幕、显示样式、屏蔽词）、DLNA 投屏，无整页子页面                         |
+| 播放体验  | 边下边播与分块缓存、无缝自动连播、下一集预加载、临时错误 3 / 6 / 12 秒自动恢复、手动小窗（画中画）、长按临时加速、滚轮翻页带阈值与冷却                                      |
+| 弹幕与评论 | 官方表情与文字混排，可调密度、覆盖范围、字号、透明度、速度与屏蔽词；首页试看与正片可边看边读评论，横屏侧边抽屉、竖屏底部抽屉                                                 |
+| 下载与投屏 | 更多设置内联选集与清晰度并加入下载队列；设置 → 下载 管理离线剧集；DLNA 电视投屏内联面板（同一局域网）                                                        |
+| 片单与记录 | 「我的」页含继续观看、收藏、观看历史、新剧上新与预约；本机收藏 / 历史与账号数据合并展示，账号写入回读核对                                                         |
+| 统计    | 设置 → 统计：今日、本周、连续观看天数、近 730 天时长、观看热力图（近 16 周）与观剧小结；数据仅存本机，可单独清空                                                 |
+| 设置窗口  | 独立窗口（⌘,）：账号、通用（外观 / 播放 / 清晰度 / 倍速 / 弹幕 / 预约提醒）、快捷键、统计、下载、存储、关于；支持清理缓存、检查更新与导出安装包                               |
+| 账号    | 手机验证码 / 扫码登录（同窗口登录卡片，支持 + / 00 国际号码）；也可从「我的」页标题右侧「登录」进入；凭据加密存本机，未登录可匿名使用                                       |
 
 ## 快速上手
 
-*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
-
-1. 从「首页」「发现」或搜索选剧，进入详情后选择集数开始播放。
-2. 播放中轻点画面呼出控件，双击任意位置暂停或继续。长按临时加速到至少 2×，长按后左右拖动调整进度。
-3. 退出播放器后，在首页或「我的」继续上次的集数与位置。
-4. 按 ⌘, 打开设置窗口，按账号、通用（外观 / 播放 / 清晰度 / 倍速 / 弹幕 / 预约提醒）、快捷键、统计、下载、存储、关于分类；可切换主题色与外观模式、调整默认清晰度 / 倍速 / 弹幕、管理云同步、查看统计，以及清理视频、图片与更新安装包缓存。
-5. 设置 → 账号 → 账号状态卡片的「登录」按钮打开登录弹窗（手机验证码 / 扫码登录）；云账号确认后才开放账号收藏、历史与预约。
-
-### 下载、投屏与上线提醒
-
-- 下载时请保持应用在前台。暂停后继续会重新下载当前集，已完成的分集保留。下载管理仅播放已保存的分集，左滑删除单集，也可删除整剧。下载文件独立于播放缓存，清理缓存不影响下载，卸载会移除本机文件。
-- AirPlay 使用系统设备选择器，实际播放能力取决于设备和片源。使用 DLNA 时请将电视和手机接入同一个可信局域网，开启电视的 DLNA 接收功能。下载的剧集也可投屏，控制页可以暂停、调进度、切集和结束投屏。
-- 自动搜索 DLNA 设备需要本地网络权限和最终签名支持的[组播权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy#Multicast-operations)。搜索不到时，可输入同一子网内电视提供的 HTTP 设备描述地址。只向选定设备提供当前集的临时局域网 HTTP 地址，切集或结束投屏后旧地址失效。请保持投屏控制页在前台。
-- 「我的 → 我的预约」可开启本机预约上线提醒。允许通知后，应用打开或回到前台时检查排期，核实正片已上线才会通知。应用关闭时不定时轮询，本机预约不会自动上传。
-- 账号暂时无法读取时会保留原资料，可手动重试。网络恢复后会重新验证之前因断网验证失败的账号。观看进度上报开关按账号保存。
+1. 首次打开即可直接使用；想同步收藏、历史与预约时，点「我的」标题右侧「登录」或到 设置 → 账号 登录红果账号（手机验证码 / 扫码）。
+2. 在推荐页点剧集即可播放：传统模式在推荐页内嵌播放，沉浸模式进入全屏播放页。
+3. 播放中单击画面呼出控制层；底部按钮切换集数、倍速、弹幕与选集；「更多设置」里展开定时关闭、清晰度、下载、弹幕设置与投屏。
+4. 按 ⌘, 打开设置窗口：调整浅色 / 深色外观与主题色、选择播放模式、配置默认清晰度 / 倍速 / 弹幕、管理快捷键、查看统计与清理缓存。
+5. 沉浸模式需要自动贴合窗口时，按「Hammerspoon 模块」安装对应 Lua 模块；不需要时在 设置 → 通用 → 播放 关闭「自动贴合」即可。
 
 ## 当前版本边界
 
-*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
-
-- 支持 HTTP 分段读取的普通 MP4 与全样本 CENC 视频，按需下载并解密；索引位于文件尾部也能先读索引再起播。碎片化 MP4、子样本或模式加密暂不支持。
-- 当前集的完整分块校验后缓存，退出时保留已完成分块并取消未完成的请求。下一集预加载默认开启（可在播放设置中关闭）：边下边播期间在当前集起播后提前解析下一集索引并预热开头两个分块，手动上滑可直接复用，临近结尾且开启自动连播时自动入队衔接。
-- 只在前台播放（小窗除外）。三种风格按 iOS 原生控件适配，共用同一个播放器。
-- 本机收藏与历史各最多 200 部，与账号数据分开管理。账号历史读取最近 50 部，预约读取 20 部，收藏展示已读取的批次；不提供完整的云端备份。
-- 推荐、真人剧、漫剧三个频道各自记住最近 540 部作品，刷新或重开应用后继续去重；匿名与不同账号分别保存，不上传推荐浏览记录。超过窗口的旧作品仍可能再次出现。
-- 本机片单读取失败时保留原文件并暂停写入，可在片单页面重试读取，避免空记录覆盖原数据。
-- 账号收藏响应不确定时保留「待核对」状态，不会自动重发收藏请求。
+- 支持 HTTP 分段读取的普通 MP4 与全样本 CENC 视频，按需下载并解密；碎片化 MP4、子样本或模式加密暂不支持。
+- 当前集的完整分块校验后缓存，退出时保留已完成分块并取消未完成的请求；下一集预加载默认开启。
+- 只在前台播放（小窗除外）。
+- 本机收藏与历史各最多 200 部，与账号数据分开管理；账号历史读取最近 50 部，预约读取 20 部，不提供完整的云端备份。
+- 推荐、真人剧、漫剧、AI 剧各频道分别记住最近作品用于去重；匿名与不同账号分别保存，不上传推荐浏览记录。
+- 本机片单读取失败时保留原文件并暂停写入；账号收藏响应不确定时保留「待核对」状态，不会自动重发。
 - 云进度上报需主动开启，只上报开启后实际观看的内容，待发送记录按账号隔离并加密保存。
 
-## 源码构建（上游 iOS）
-
-需要完整 Xcode 及 **iOS 27.1 或更新的 SDK**（`Configuration/Release.json` 的 `minimumBuildSDK`），旧 SDK 构建的包在 iPhone Duo 展开后会按普通 iPhone 尺寸加黑边显示，构建脚本会直接拒绝。部署最低版本 iOS 16.0，无外部 Swift Package 依赖。
-
-```sh
-bash scripts/build-unsigned.sh
-```
-
-脚本会生成 Xcode 工程、编译 Release 设备目标（关闭代码签名）、打包标准 `Payload/Hongguo.app` 结构，并把 IPA 和 SHA-256 输出到 `dist/`。
-
-在 Xcode 中开发：
-
-```sh
-python3 scripts/generate_project.py
-open Hongguo.xcodeproj
-```
-
-版本号、build、最低系统与更新说明统一在 `Configuration/Release.json` 维护，工程由脚本从中生成。
-
 ## 验证
-
-*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
 
 离线测试：
 
@@ -217,7 +171,9 @@ bash scripts/test-player-session.sh
 bash scripts/test-recent-frames.sh
 bash scripts/test-level-controls.sh
 bash scripts/test-updates.sh
-python3 scripts/test-feeds.py
+bash scripts/test-offline-archive.sh
+bash scripts/test-tv-transport.sh
+bash scripts/test-reservation-recovery.sh
 ```
 
 实网测试会访问内容源并下载视频，需要显式加 `--live`：
@@ -232,24 +188,22 @@ bash scripts/test-progressive-live.sh --live
 
 ## 发布
 
-Mac 分支不提供 iOS 无签名 IPA 与全能签软件源。
+发布流程见 [RELEASING.md](RELEASING.md)。Mac 分支产物为 `Hongguo-macOS-<version>-<build>.zip` 与 `.dmg`（ad hoc 签名，未公证），更新清单为 `distribution/update.json`；不提供 iOS 无签名 IPA 与全能签软件源。
 
 ## 开源与来源
-
-*（本节文字沿用自上游 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios) 的 README，GPL-3.0-only；Mac 版差异见「Mac 版特性」）*
 
 最初移植自 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 0.7.5（`72d5531`），此后随 Android 版本同步功能。应用图标与应用内标识来自 Android 0.7.8（`69c1d5a`）的矢量素材，重新生成方式见 [Branding/README.md](Branding/README.md)。
 
 本仓库 `keance1/hongguo-mac` 是基于上游的 Mac Catalyst 修改版，修改部分同样按 GPL-3.0-only 分发，保留上游许可证、原作者通知与第三方声明；修改说明与日期见 [docs/mac-catalyst.md](docs/mac-catalyst.md)。不提供任何明示或暗示担保。
 
-项目按 GPL-3.0-only 分发，许可证和原作者通知保留在 `Resources/`。签名算法来自 `jackotom/hongguo-drama` 的开源实现，在本机由 JavaScriptCore 执行；设备注册、账号与媒体处理参考 Android 版及其列出的 GPL / MIT 来源。详见 `Resources/ThirdPartyNotices.txt`、`Sources/Networking/PureSign.js` 与各源文件注释。分发安装包时应同时提供对应源码及构建脚本，每个 Release 都附有源码 ZIP。
+项目按 GPL-3.0-only 分发，许可证和原作者通知保留在 `Resources/`。签名算法来自 `jackotom/hongguo-drama` 的开源实现，在本机由 JavaScriptCore 执行；设备注册、账号与媒体处理参考 Android 版及其列出的 GPL / MIT 来源。详见 `Resources/ThirdPartyNotices.txt`、`Sources/Networking/PureSign.js` 与各源文件注释。对应源码见本仓库及各 Release 对应 tag。
 
 ## Star History
 
-<a href="https://www.star-history.com/#keance1/hongguo-mac&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=keance1/hongguo-mac&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=keance1/hongguo-mac&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=keance1/hongguo-mac&type=Date" />
-  </picture>
-</a>
+[  
+&#x20; \<picture>  
+&#x20;   \<source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=keance1/hongguo-mac\&type=Date\&theme=dark" />  
+&#x20;   \<source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=keance1/hongguo-mac\&type=Date" />  
+&#x20;   \<img alt="Star History Chart" src="https://api.star-history.com/svg?repos=keance1/hongguo-mac\&type=Date" />  
+&#x20; \</picture>  
+](https://www.star-history.com/#keance1/hongguo-mac\&Date)

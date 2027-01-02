@@ -28,8 +28,8 @@ final class AppModalCoordinator {
     }
 
     func showAbout() {
-        guard aboutVC == nil, let top = topController() else { return }
-        let host = UIHostingController(rootView: AboutOverlay(onClose: { [weak self] in self?.dismissAbout() }))
+        guard aboutVC == nil, let model, let top = topController() else { return }
+        let host = UIHostingController(rootView: AboutOverlay(onClose: { [weak self] in self?.dismissAbout() }).environmentObject(model))
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .overFullScreen
         host.modalTransitionStyle = .crossDissolve
@@ -179,9 +179,6 @@ struct RootView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("hasChosenTheme") private var hasChosenTheme = false
-    @State private var welcomeVisible = false
-    @State private var pendingTheme = AppTheme.immersive
     @ObservedObject private var reservations = LocalReservations.shared
 
     var body: some View {
@@ -189,7 +186,6 @@ struct RootView: View {
         .fullScreenCover(item: immersivePlayback) { request in PlayerScreen(request: request, model: model).id(request.id).environmentObject(model).environmentObject(library) }
         .overlay { openingOverlay }
         .alert("暂时无法播放", isPresented: openErrorVisible) { Button("好") { model.openError = nil } } message: { Text(model.openError ?? "") }
-        .sheet(isPresented: $welcomeVisible, onDismiss: { hasChosenTheme = true }) { themeWelcome }
         .onChange(of: model.windowStyle) { _ in model.applyWindowStyle() }
         .onAppear {
             #if targetEnvironment(macCatalyst)
@@ -197,7 +193,6 @@ struct RootView: View {
             #endif
             AppModalCoordinator.shared.bind(model: model, library: library)
             model.startAppearanceTracking()
-            if !hasChosenTheme { pendingTheme = model.theme; welcomeVisible = true }
         }
         .onChange(of: systemScheme) { _ in model.refreshSystemAppearance() }
         .onChange(of: scenePhase) { phase in
@@ -214,7 +209,7 @@ struct RootView: View {
             await AccountService.shared.restoreAtLaunch()
         }
         .task(id: scenePhase) { if scenePhase == .active { await reservations.refresh() } }
-        .sheet(isPresented: Binding(get: { reservations.showReservations && !welcomeVisible && model.playback == nil },
+        .sheet(isPresented: Binding(get: { reservations.showReservations && model.playback == nil },
                                     set: { reservations.showReservations = $0 })) {
             NavigationStack { NewDramaCalendarView(showReservations: true) }
                 .environmentObject(model).environmentObject(library)
@@ -240,13 +235,8 @@ struct RootView: View {
         if model.openingDramaID != nil { ZStack { Color.black.opacity(0.12).ignoresSafeArea(); ProgressView("正在获取选集…").padding(23).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19)) } }
     }
     private var openErrorVisible: Binding<Bool> { Binding(get: { model.openError != nil }, set: { if !$0 { model.openError = nil } }) }
-    private var updatePromptDeferred: Bool { welcomeVisible || model.playback != nil || reservations.showReservations }
+    private var updatePromptDeferred: Bool { model.playback != nil || reservations.showReservations }
 
-    private var themeWelcome: some View {
-        NavigationStack {
-            ScrollView { VStack(alignment: .leading, spacing: 18) { Text("选择喜欢的界面风格").font(.title2.bold()).foregroundStyle(model.appearance.ink); Text("三种风格，同样精彩。之后可在「我的 › 软件设置 › 外观设置」随时切换。").font(.subheadline).foregroundStyle(model.appearance.muted); ForEach(AppTheme.allCases) { theme in Button { pendingTheme = theme } label: { ThemePreview(theme: theme, selected: pendingTheme == theme) }.buttonStyle(.plain) }; Button { model.theme = pendingTheme; hasChosenTheme = true; welcomeVisible = false } label: { Text("开始发现好故事").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8) }.buttonStyle(PrimaryCapsuleButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent)); Button("暂不选择，保持当前风格") { hasChosenTheme = true; welcomeVisible = false }.font(.caption).frame(maxWidth: .infinity).foregroundStyle(model.appearance.muted) }.padding(22) }.background(model.appearance.background).toolbar { ToolbarItem(placement: .confirmationAction) { Button("稍后") { hasChosenTheme = true; welcomeVisible = false } } }
-        }.presentationDragIndicator(.visible)
-    }
 }
 
 /// 精简版关于卡片：完整山楂图标、版本、简介、链接与检查更新/关闭按钮。
