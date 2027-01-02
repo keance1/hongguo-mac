@@ -2,6 +2,15 @@
 import Foundation
 import Combine
 
+/// 当前安装包的版本显示：正式版为 `0.3.2 (52)`，预发布版带 Beta 标记 `0.3.2-beta.1 (51)`。
+enum AppVersion {
+    static let marketing: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+    static let build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    static let betaTag: String = (Bundle.main.object(forInfoDictionaryKey: "YGBetaTag") as? String) ?? ""
+    static var name: String { betaTag.isEmpty ? marketing : "\(marketing)-\(betaTag)" }
+    static var display: String { "\(name) (\(build))" }
+}
+
 @MainActor
 final class UpdateService: ObservableObject {
     static let shared = UpdateService()
@@ -30,6 +39,8 @@ final class UpdateService: ObservableObject {
     @Published private(set) var receivedBytes: Int64 = 0
     @Published private(set) var verifiedFile: URL?
     @Published private(set) var usedRoute: UpdateRoute?
+    /// 已点击「立即安装」，正在重启并替换应用。
+    @Published var installing = false
     /// 「更新内容」弹窗是否展示（各入口共用）。
     @Published var showsDetail = false
     func presentDetail() { showsDetail = true }
@@ -54,6 +65,7 @@ final class UpdateService: ObservableObject {
     private let directory: URL
     let currentVersion: String
     let currentBuild: Int
+    let currentVersionDisplay: String
     let systemVersion: String
 
     var busy: Bool { phase == .checking || phase == .downloading }
@@ -63,6 +75,14 @@ final class UpdateService: ObservableObject {
             && UpdateRules.supports(manifest.minimumOSVersion, systemVersion: systemVersion)
             && (phase == .available || phase == .downloading || phase == .ready)
     }
+    /// 清单展示名：Beta 从下载地址的 tag 中取 `-beta.N`，例如 `0.3.2-beta.1（52）`。
+    nonisolated static func displayVersion(_ manifest: UpdateManifest) -> String {
+        let tag = manifest.officialURL.deletingLastPathComponent().lastPathComponent
+        if UpdateRules.validBetaTag(tag), tag.hasPrefix("v") {
+            return "\(tag.dropFirst())（\(manifest.build)）"
+        }
+        return "\(manifest.version)（\(manifest.build)）"
+    }
     var canDownload: Bool {
         guard let manifest else { return false }
         return !busy && verifiedFile == nil && UpdateRules.isNewer(version: manifest.version, build: manifest.build, currentVersion: currentVersion, currentBuild: currentBuild)
@@ -71,6 +91,7 @@ final class UpdateService: ObservableObject {
     init(bundle: Bundle = .main) {
         currentVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
         currentBuild = Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
+        currentVersionDisplay = AppVersion.display
         let version = ProcessInfo.processInfo.operatingSystemVersion
         systemVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         route = .github
@@ -137,7 +158,7 @@ final class UpdateService: ObservableObject {
 
             if let (betaManifest, betaRoute) = chosenBeta {
                 self.manifest = betaManifest; self.manifestIsBeta = true; self.usedRoute = betaRoute; self.operation = nil
-                self.phase = .available; self.message = "发现 Beta 版本 \(betaManifest.version)（\(betaManifest.build)）。"
+                self.phase = .available; self.message = "发现 Beta 版本 \(Self.displayVersion(betaManifest))。"
                 return
             }
 
@@ -147,7 +168,7 @@ final class UpdateService: ObservableObject {
                 if !UpdateRules.supports(stableManifest.minimumOSVersion, systemVersion: self.systemVersion) {
                     self.phase = .unsupported; self.message = "最新版本需要 macOS \(stableManifest.minimumOSVersion)，当前为 macOS \(self.systemVersion)。"
                 } else if UpdateRules.isNewer(version: stableManifest.version, build: stableManifest.build, currentVersion: self.currentVersion, currentBuild: self.currentBuild) {
-                    self.phase = .available; self.message = "发现新版本 \(stableManifest.version)（\(stableManifest.build)）。"
+                    self.phase = .available; self.message = "发现新版本 \(Self.displayVersion(stableManifest))。"
                 } else if betaFailed {
                     self.phase = .current; self.message = "当前已是最新正式版本，暂时无法检查 Beta 更新。"
                 } else {
@@ -237,19 +258,11 @@ final class UpdateService: ObservableObject {
                     catch { try? FileManager.default.removeItem(at: file); throw UpdateError.storage }
                     self.verifiedFile = readable; self.usedRoute = line; self.progress = 1
                     #if targetEnvironment(macCatalyst)
-                    do {
-                        try MacUpdateInstaller.scheduleInstall(zip: readable)
-                        self.phase = .ready
-                        self.message = "校验通过，正在重启并安装更新…"
-                        self.operation = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { exit(0) }
-                        return
-                    } catch {
-                        self.phase = .ready
-                        self.message = "校验通过，但自动安装失败：\(error.localizedDescription)。请点击导出安装包手动安装。"
-                        self.operation = nil
-                        return
-                    }
+                    self.phase = .ready
+                    self.message = "下载并校验通过，可以安装更新。"
+                    self.installing = false
+                    self.operation = nil
+                    return
                     #else
                     self.phase = .ready
                     self.message = Self.verifiedMessage
@@ -262,6 +275,21 @@ final class UpdateService: ObservableObject {
             self.phase = .failed; self.message = self.safeMessage(failure); self.operation = nil
         }
     }
+    /// 用户点击「立即安装」后：替换应用并重启。失败则停在就绪态，可导出安装包手动安装。
+    func installVerified() {
+        #if targetEnvironment(macCatalyst)
+        guard !installing, let file = verifiedFile else { return }
+        installing = true
+        do {
+            try MacUpdateInstaller.scheduleInstall(zip: file)
+            message = "正在重启并安装更新…"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { exit(0) }
+        } catch {
+            installing = false
+            message = "安装失败：\(error.localizedDescription)。请导出安装包手动安装。"
+        }
+        #endif
+    }
     func cancel() {
         guard busy else { return }
         generation = UUID(); operation?.cancel(); operation = nil
@@ -273,6 +301,7 @@ final class UpdateService: ObservableObject {
         if let verifiedFile { try? FileManager.default.removeItem(at: verifiedFile) }
         CacheStorage.deleteChildren(of: directory)
         verifiedFile = nil
+        installing = false
         if phase == .ready { phase = .available; message = "已清理更新安装包。" }
     }
     private func safeMessage(_ error: Error) -> String { (error as? UpdateError)?.localizedDescription ?? UpdateError.network.localizedDescription }

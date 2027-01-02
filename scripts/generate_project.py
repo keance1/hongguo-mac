@@ -49,6 +49,7 @@ for config in ('Debug', 'Release'):
         'PRODUCT_NAME': '有个果', 'EXECUTABLE_NAME': 'yougeguo', 'PRODUCT_BUNDLE_IDENTIFIER': 'com.ooiua.hongguo.ios',
         'INFOPLIST_FILE': 'Configuration/Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO',
         'CURRENT_PROJECT_VERSION': str(release['build']), 'MARKETING_VERSION': release['version'],
+        'YGBETA_TAG': release.get('beta', ''),
         'CODE_SIGNING_ALLOWED': 'NO', 'CODE_SIGNING_REQUIRED': 'NO', 'CODE_SIGN_IDENTITY': '',
         'TARGETED_DEVICE_FAMILY': '1,2,6', 'SUPPORTED_PLATFORMS': 'iphoneos iphonesimulator macosx',
         'SUPPORTS_MACCATALYST': 'YES', 'MACOSX_DEPLOYMENT_TARGET': '14.0', 'SWIFT_VERSION': '5.0',

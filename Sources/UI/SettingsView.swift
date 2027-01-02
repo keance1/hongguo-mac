@@ -418,7 +418,7 @@ struct UpdateSettingsView: View {
             return "v\(manifest.version) 已校验就绪 · 点此导出"
         }
         if updates.hasPendingUpdate, let manifest = updates.manifest {
-            return "发现新版本 v\(manifest.version) · 点此查看"
+            return "发现新版本 \(UpdateService.displayVersion(manifest)) · 点此查看"
         }
         return "当前 v\(appShortVersion) · 检查是否有新版本"
     }
@@ -528,14 +528,9 @@ struct AboutSettingsView: View {
     }
 }
 
-private var appShortVersion: String {
-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-}
+private var appShortVersion: String { AppVersion.name }
 
-private var appVersionText: String {
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-    return "\(appShortVersion) (\(build))"
-}
+private var appVersionText: String { AppVersion.display }
 
 private struct SettingsHubRow: View {
     let title: String

@@ -106,7 +106,7 @@ struct UpdateDetailOverlay: View {
                 Color.black.opacity(0.35).ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if !service.busy { service.dismissDetail() }
+                        if !service.busy && !service.installing { service.dismissDetail() }
                     }
                 card(maxWidth: min(520, geo.size.width - 48), maxHeight: min(520, max(240, geo.size.height - 48)))
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -140,7 +140,7 @@ struct UpdateDetailOverlay: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(theme.ink)
             Spacer(minLength: 8)
-            if !service.busy {
+            if !service.busy && !service.installing {
                 Button { service.dismissDetail() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
@@ -160,7 +160,7 @@ struct UpdateDetailOverlay: View {
 
     @ViewBuilder private var bodyContent: some View {
         if let manifest = service.manifest {
-            Text(service.manifestIsBeta ? "\(manifest.version)（\(manifest.build) · Beta）" : "\(manifest.version)（\(manifest.build)）")
+            Text(UpdateService.displayVersion(manifest))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(theme.accent)
             VStack(alignment: .leading, spacing: 8) {
@@ -193,7 +193,12 @@ struct UpdateDetailOverlay: View {
                 Label("大小与 SHA-256 校验通过", systemImage: "checkmark.shield.fill")
                     .font(.subheadline)
                     .foregroundStyle(theme.accent)
-                if !service.message.isEmpty {
+                if service.installing {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在重启并安装更新…").font(.caption).foregroundStyle(theme.muted)
+                    }
+                } else if !service.message.isEmpty {
                     Text(service.message)
                         .font(.caption)
                         .foregroundStyle(theme.muted)
@@ -219,13 +224,25 @@ struct UpdateDetailOverlay: View {
                     .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
                     .accessibilityIdentifier("updates.cancel")
             } else if let file = service.verifiedFile {
-                Button { sharing = UpdateShareItem(file: file) } label: {
-                    Label("导出安装包", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
-                .accessibilityIdentifier("updates.export")
-                Button("完成") { service.dismissDetail() }
+                if service.installing {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在安装…").font(.subheadline).foregroundStyle(theme.muted)
+                    }
+                } else {
+                    Button("稍后") { service.dismissDetail() }
+                        .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
+                    Button { sharing = UpdateShareItem(file: file) } label: {
+                        Label("导出安装包", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
+                    .accessibilityIdentifier("updates.export")
+                    Button { service.installVerified() } label: {
+                        Label("立即安装", systemImage: "arrow.down.to.line")
+                    }
                     .buttonStyle(CompactActionButtonStyle(tint: theme.accent, foreground: theme.onAccent))
+                    .accessibilityIdentifier("updates.installNow")
+                }
             } else if service.canDownload {
                 Button("稍后") { service.dismissDetail() }
                     .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
@@ -252,7 +269,7 @@ struct UpdateView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("当前版本", value: "\(service.currentVersion)（\(service.currentBuild)）")
+                LabeledContent("当前版本", value: service.currentVersionDisplay)
                 UpdateActionButton()
                 UpdateStatusText()
                 if service.phase == .checking { Button("取消检查", role: .cancel) { service.cancel() }.accessibilityIdentifier("updates.cancel") }
@@ -295,7 +312,7 @@ struct UpdateInlineSettingsView: View {
                 HStack {
                     Text("当前版本").font(.subheadline)
                     Spacer()
-                    Text("\(service.currentVersion)（\(service.currentBuild)）")
+                    Text(service.currentVersionDisplay)
                         .font(.subheadline).foregroundStyle(model.appearance.muted)
                 }
                 Divider()

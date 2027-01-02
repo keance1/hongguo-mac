@@ -238,19 +238,16 @@ private struct AboutCard: View {
     let onClose: () -> Void
     @ObservedObject private var updates = UpdateService.shared
 
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0" }
-    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
-
     private var statusText: String? {
         switch updates.phase {
         case .idle: return nil
         case .checking: return "正在检查更新…"
         case .current: return "当前已是最新版本"
         case .available:
-            if let m = updates.manifest { return "发现新版本 \(m.version)（\(m.build)）" }
+            if let m = updates.manifest { return "发现新版本 \(UpdateService.displayVersion(m))" }
             return "发现新版本"
         case .downloading: return "正在下载并校验 \(Int((min(max(updates.progress, 0), 1) * 100).rounded()))%"
-        case .ready: return "安装包已校验就绪"
+        case .ready: return updates.installing ? "正在重启并安装更新…" : "安装包已校验，可立即安装"
         case .unsupported, .failed: return updates.message
         }
     }
@@ -282,7 +279,7 @@ private struct AboutCard: View {
             Text("有个果 for macOS")
                 .font(.system(size: 19, weight: .bold))
                 .foregroundStyle(theme.ink)
-            Text("macOS 版 · \(version) (\(build))")
+            Text("macOS 版 · \(AppVersion.display)")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.muted)
             Divider().overlay(theme.separator).padding(.vertical, 3)
@@ -687,7 +684,7 @@ private struct LaunchUpdatePrompt: ViewModifier {
         Binding(get: { release != nil && !deferred }, set: { if !$0 { release = nil } })
     }
     private func summary(_ manifest: UpdateManifest) -> String {
-        let heading = "\(manifest.version)（\(manifest.build)）已发布，当前为 \(UpdateService.shared.currentVersion)。"
+        let heading = "\(UpdateService.displayVersion(manifest)) 已发布，当前为 \(UpdateService.shared.currentVersionDisplay)。"
         return ([heading] + manifest.releaseNotes.prefix(4).map { "• " + $0 }).joined(separator: "\n")
     }
     func body(content: Content) -> some View {
