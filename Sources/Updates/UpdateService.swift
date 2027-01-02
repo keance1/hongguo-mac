@@ -30,6 +30,10 @@ final class UpdateService: ObservableObject {
     @Published private(set) var receivedBytes: Int64 = 0
     @Published private(set) var verifiedFile: URL?
     @Published private(set) var usedRoute: UpdateRoute?
+    /// 「更新内容」弹窗是否展示（各入口共用）。
+    @Published var showsDetail = false
+    func presentDetail() { showsDetail = true }
+    func dismissDetail() { showsDetail = false }
     private var operation: Task<Void, Never>?
     private var generation = UUID()
     static var cacheDirectory: URL { CacheStorage.defaultUpdatesDirectory }

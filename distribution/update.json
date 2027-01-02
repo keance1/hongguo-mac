@@ -1,17 +1,21 @@
 {
-  "version": "0.3.2",
-  "build": 50,
+  "version": "0.3.3",
+  "build": 51,
   "minimumOSVersion": "14.0",
   "releaseNotes": [
-    "应用更名为「有个果」：应用包为 有个果.app，可执行文件与英文文件名改为 yougeguo（安装包为 yougeguo-macOS-0.3.2-50.*）。",
-    "Mac 版应用内更新改为自动覆盖安装：下载并通过 SHA-256 校验后自动替换应用并重启（旧版更新到 0.3.2 后生效）。"
+    "更新流程：发现新版本后「检查更新」按钮变为「查看更新」，点击弹出「更新内容」窗口展示完整更新说明与「立即更新」按钮；点「立即更新」后下载并校验，通过后自动覆盖安装并重启。",
+    "设置 → 关于与菜单栏「检查更新」只显示当前版本及新版本的版本号、系统要求、安装包大小、发布日期，不再内联展示更新说明。",
+    "修复检查更新页面内容超出窗口时无法滚动、滚轮带动后方视频的问题。",
+    "更新入口统一：设置 → 关于、菜单栏「检查更新…」、菜单栏「关于有个果」、启动更新提示中的更新操作保持一致。",
+    "菜单栏「检查更新…」改为窗口内卡片弹层，内容可独立滚动。",
+    "移除「下载并校验安装包」按钮，更新只通过更新内容弹窗内的「立即更新」触发。"
   ],
-  "publishedAt": "2027-01-02T17:54:46Z",
-  "downloadURL": "https://github.com/keance1/hongguo-mac/releases/download/v0.3.2/yougeguo-macOS-0.3.2-50.zip",
-  "sha256": "dfcb71f5d3aec1fa9375c1697e98192ea2873aa41536101e1142808bcc42d78e",
-  "size": 8139835,
+  "publishedAt": "2027-01-02T18:36:41Z",
+  "downloadURL": "https://github.com/keance1/hongguo-mac/releases/download/v0.3.3/yougeguo-macOS-0.3.3-51.zip",
+  "sha256": "34e01e8513b0f235ffce9865b4c03c9975589ba02dcef9f0c57f365db41498eb",
+  "size": 8153741,
   "mirrors": {
-    "gh-proxy": "https://gh-proxy.com/https://github.com/keance1/hongguo-mac/releases/download/v0.3.2/yougeguo-macOS-0.3.2-50.zip",
-    "ghfast": "https://ghfast.top/https://github.com/keance1/hongguo-mac/releases/download/v0.3.2/yougeguo-macOS-0.3.2-50.zip"
+    "gh-proxy": "https://gh-proxy.com/https://github.com/keance1/hongguo-mac/releases/download/v0.3.3/yougeguo-macOS-0.3.3-51.zip",
+    "ghfast": "https://ghfast.top/https://github.com/keance1/hongguo-mac/releases/download/v0.3.3/yougeguo-macOS-0.3.3-51.zip"
   }
 }

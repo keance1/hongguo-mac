@@ -46,6 +46,7 @@ struct SettingsWindowView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var selection: SettingsWindowCategory = .account
     @State private var showLogin = false
+    @ObservedObject private var updates = UpdateService.shared
 
     var body: some View {
         let theme = model.appearance
@@ -118,6 +119,7 @@ struct SettingsWindowView: View {
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.separator, lineWidth: 1))
                 .shadow(color: .black.opacity(0.30), radius: 26, y: 10)
         }
+        if updates.showsDetail { UpdateDetailOverlay() }
         }
         .background(theme.background)
         .tint(theme.accent)

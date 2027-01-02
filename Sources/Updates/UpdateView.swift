@@ -2,26 +2,259 @@
 import SwiftUI
 import UIKit
 
+/// 检查更新 / 查看更新：发现新版本后按钮变为「查看更新」，点击打开更新内容弹窗。
+struct UpdateActionButton: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var service = UpdateService.shared
+
+    private var pending: Bool { service.hasPendingUpdate }
+
+    var body: some View {
+        Button {
+            if pending {
+                service.presentDetail()
+            } else {
+                service.check()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if service.phase == .checking {
+                    ProgressView().controlSize(.small)
+                } else if pending {
+                    Image(systemName: "doc.text.magnifyingglass")
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+                Text(service.phase == .checking ? "检查中…" : (pending ? "查看更新" : "检查更新"))
+            }
+        }
+        .buttonStyle(CompactActionButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent))
+        .disabled(service.phase == .checking)
+        .accessibilityIdentifier(pending ? "updates.view" : "updates.check")
+    }
+}
+
+/// 更新状态文字。
+struct UpdateStatusText: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var service = UpdateService.shared
+
+    private var text: String {
+        switch service.phase {
+        case .downloading:
+            let pct = Int((min(max(service.progress, 0), 1) * 100).rounded())
+            return "正在下载并校验 \(pct)%"
+        default:
+            return service.message
+        }
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(service.phase == .failed ? Color.red : model.appearance.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("updates.status")
+    }
+}
+
+/// 新版本信息（版本、系统要求、安装包、发布于）；更新说明只在更新弹窗内展示。
+struct UpdateMetaRows: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var service = UpdateService.shared
+
+    var body: some View {
+        if let manifest = service.manifest {
+            VStack(alignment: .leading, spacing: 8) {
+                row("版本", service.manifestIsBeta ? "\(manifest.version)（\(manifest.build) · Beta）" : "\(manifest.version)（\(manifest.build)）")
+                row("系统要求", "macOS \(manifest.minimumOSVersion) 及以上")
+                row("安装包", ByteCountFormatter.string(fromByteCount: Int64(manifest.size), countStyle: .file))
+                if let date = UpdateRules.publicationDate(manifest.publishedAt) {
+                    row("发布于", date.formatted(date: .abbreviated, time: .omitted))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(model.appearance.muted)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(model.appearance.ink)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+/// 更新内容弹窗：展示更新说明与「立即更新」按钮。
+/// 用户在弹窗内点「立即更新」后才开始下载；下载校验通过后自动覆盖安装并重启。
+struct UpdateDetailOverlay: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var service = UpdateService.shared
+    @State private var sharing: UpdateShareItem?
+
+    private var theme: ThemeColors { model.appearance }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black.opacity(0.35).ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !service.busy { service.dismissDetail() }
+                    }
+                card(maxWidth: min(520, geo.size.width - 48), maxHeight: min(520, max(240, geo.size.height - 48)))
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            }
+        }
+        .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
+    }
+
+    private func card(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ScrollView {
+                bodyContent
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider().overlay(theme.separator)
+            footer
+        }
+        .frame(width: maxWidth)
+        .frame(maxHeight: maxHeight, alignment: .top)
+        .background(theme.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.separator, lineWidth: 1))
+        .shadow(color: .black.opacity(0.30), radius: 26, y: 10)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text("更新内容")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(theme.ink)
+            Spacer(minLength: 8)
+            if !service.busy {
+                Button { service.dismissDetail() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+                .accessibilityIdentifier("updates.detail.close")
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+    }
+
+    @ViewBuilder private var bodyContent: some View {
+        if let manifest = service.manifest {
+            Text(service.manifestIsBeta ? "\(manifest.version)（\(manifest.build) · Beta）" : "\(manifest.version)（\(manifest.build)）")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(theme.accent)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(manifest.releaseNotes.enumerated()), id: \.offset) { _, note in
+                    Text(note)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 8)
+        } else {
+            Text(service.message)
+                .font(.subheadline)
+                .foregroundStyle(theme.muted)
+        }
+        if service.phase == .downloading {
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: service.progress)
+                if let manifest = service.manifest {
+                    Text("\(ByteCountFormatter.string(fromByteCount: service.receivedBytes, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(manifest.size), countStyle: .file))")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                }
+            }
+            .padding(.top, 12)
+        }
+        if service.phase == .ready, service.verifiedFile != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("大小与 SHA-256 校验通过", systemImage: "checkmark.shield.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.accent)
+                if !service.message.isEmpty {
+                    Text(service.message)
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 12)
+        }
+        if service.phase == .failed {
+            Text(service.message)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            if service.phase == .downloading {
+                Button("取消下载") { service.cancel() }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
+                    .accessibilityIdentifier("updates.cancel")
+            } else if let file = service.verifiedFile {
+                Button { sharing = UpdateShareItem(file: file) } label: {
+                    Label("导出安装包", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
+                .accessibilityIdentifier("updates.export")
+                Button("完成") { service.dismissDetail() }
+                    .buttonStyle(CompactActionButtonStyle(tint: theme.accent, foreground: theme.onAccent))
+            } else if service.canDownload {
+                Button("稍后") { service.dismissDetail() }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
+                Button { service.download() } label: {
+                    Label("立即更新", systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(CompactActionButtonStyle(tint: theme.accent, foreground: theme.onAccent))
+                .accessibilityIdentifier("updates.install")
+            } else {
+                Button("关闭") { service.dismissDetail() }
+                    .buttonStyle(CompactSecondaryButtonStyle(stroke: theme.accent, foreground: theme.accent))
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+}
+
+/// 检查更新页（设置导航页与旧入口使用）。
 struct UpdateView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var service = UpdateService.shared
-    @State private var sharing: UpdateShareItem?
+    @ObservedObject private var service = UpdateService.shared
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("当前版本", value: "\(service.currentVersion)（\(service.currentBuild)）")
-                Button { service.check() } label: {
-                    HStack(spacing: 6) {
-                        if service.phase == .checking { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
-                        Text("检查更新")
-                    }
-                }
-                .buttonStyle(CompactActionButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent))
-                .disabled(service.busy).accessibilityIdentifier("updates.check")
-                Text(service.message).font(.subheadline).foregroundStyle(service.phase == .failed ? Color.red : model.appearance.muted)
-                    .accessibilityIdentifier("updates.status")
+                UpdateActionButton()
+                UpdateStatusText()
                 if service.phase == .checking { Button("取消检查", role: .cancel) { service.cancel() }.accessibilityIdentifier("updates.cancel") }
                 LabeledSwitchRow(title: "启动时检查更新", isOn: $service.checksOnLaunch).accessibilityIdentifier("updates.launchCheck")
                 LabeledSwitchRow(title: "参与 Beta 版本更新", isOn: $service.includeBeta).disabled(service.busy).accessibilityIdentifier("updates.betaToggle")
@@ -29,46 +262,18 @@ struct UpdateView: View {
                 Text("开启启动检查后会在后台读取更新说明，发现新版本时弹窗提示；开启 Beta 后会同时检查最新预发布测试版。更新统一从官方 GitHub 获取。")
             }
 
-            if let manifest = service.manifest {
+            if service.hasPendingUpdate {
                 Section {
-                    LabeledContent("版本", value: service.manifestIsBeta ? "\(manifest.version)（\(manifest.build) · Beta）" : "\(manifest.version)（\(manifest.build)）")
-                    LabeledContent("系统要求", value: "macOS \(manifest.minimumOSVersion) 及以上")
-                    LabeledContent("安装包", value: ByteCountFormatter.string(fromByteCount: Int64(manifest.size), countStyle: .file))
-                    if let date = UpdateRules.publicationDate(manifest.publishedAt) { LabeledContent("发布于", value: date.formatted(date: .abbreviated, time: .omitted)) }
-                    ForEach(Array(manifest.releaseNotes.enumerated()), id: \.offset) { _, note in Text(note).font(.subheadline) }
-                    if service.canDownload {
-                        Button { service.download() } label: { Label("下载并校验安装包", systemImage: "arrow.down.circle") }
-                            .accessibilityIdentifier("updates.download")
-                    }
-                    if service.phase == .downloading {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ProgressView(value: service.progress)
-                            Text("\(ByteCountFormatter.string(fromByteCount: service.receivedBytes, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(manifest.size), countStyle: .file))")
-                                .font(.caption).foregroundStyle(model.appearance.muted)
-                        }
-                        Button("取消下载", role: .cancel) { service.cancel() }.accessibilityIdentifier("updates.cancel")
-                    }
-                    if let file = service.verifiedFile {
-                        Label("大小与 SHA-256 校验通过", systemImage: "checkmark.shield.fill").foregroundStyle(model.appearance.accent)
-                        Button { sharing = UpdateShareItem(file: file) } label: { Label("导出安装包", systemImage: "square.and.arrow.up") }
-                            .accessibilityIdentifier("updates.export")
-                        Button("清理已下载的安装包", role: .destructive) { service.discardFile() }
-                    }
-                } header: { Text("更新内容") } footer: {
-                    #if targetEnvironment(macCatalyst)
-                    Text("下载并通过 SHA-256 校验后会自动覆盖安装并重启；自动安装失败时可导出安装包手动处理。")
-                    #else
-                    Text("此安装包未签名，导出后自行处理。")
-                    #endif
-                }
+                    UpdateMetaRows()
+                } header: { Text("新版本信息") }
             }
-
         }
         .scrollContentBackground(.hidden).appBackground(model.appearance).tint(model.appearance.accent)
         .navigationTitle("检查更新").navigationBarTitleDisplayMode(.inline).secondaryPage()
-        .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
-        .onChange(of: scenePhase) { phase in if phase == .background { service.cancel() } }
-        .onDisappear { service.cancel() }
+        .overlay {
+            if service.showsDetail { UpdateDetailOverlay() }
+        }
+        .onDisappear { if service.phase == .downloading { service.cancel() } }
     }
 }
 
@@ -79,11 +284,10 @@ struct UpdateShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) { }
 }
 
-/// 内嵌在 macOS「关于」页卡片下方的版本更新内容（原版本更新页）。
+/// macOS 设置「关于」页内嵌的版本更新卡片：只显示当前版本与更新信息，不内联展示更新说明。
 struct UpdateInlineSettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var service = UpdateService.shared
-    @State private var sharing: UpdateShareItem?
+    @ObservedObject private var service = UpdateService.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -95,25 +299,8 @@ struct UpdateInlineSettingsView: View {
                         .font(.subheadline).foregroundStyle(model.appearance.muted)
                 }
                 Divider()
-                Button { service.check() } label: {
-                    HStack(spacing: 6) {
-                        if service.phase == .checking {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Text("检查更新")
-                    }
-                }
-                .buttonStyle(CompactActionButtonStyle(tint: model.appearance.accent, foreground: model.appearance.onAccent))
-                .disabled(service.busy)
-                .accessibilityIdentifier("updates.check")
-
-                Text(service.message)
-                    .font(.subheadline)
-                    .foregroundStyle(service.phase == .failed ? Color.red : model.appearance.muted)
-                    .accessibilityIdentifier("updates.status")
-
+                UpdateActionButton()
+                UpdateStatusText()
                 if service.phase == .checking {
                     Button("取消检查", role: .cancel) { service.cancel() }
                         .accessibilityIdentifier("updates.cancel")
@@ -126,66 +313,58 @@ struct UpdateInlineSettingsView: View {
                     .accessibilityIdentifier("updates.betaToggle")
             }
 
-            if let manifest = service.manifest {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("更新内容")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(model.appearance.muted)
-                        .padding(.bottom, 2)
-                    updateRow("版本", service.manifestIsBeta ? "\(manifest.version)（\(manifest.build) · Beta）" : "\(manifest.version)（\(manifest.build)）")
-                    updateRow("系统要求", "macOS \(manifest.minimumOSVersion) 及以上")
-                    updateRow("安装包", ByteCountFormatter.string(fromByteCount: Int64(manifest.size), countStyle: .file))
-                    if let date = UpdateRules.publicationDate(manifest.publishedAt) {
-                        updateRow("发布于", date.formatted(date: .abbreviated, time: .omitted))
-                    }
-                    ForEach(Array(manifest.releaseNotes.enumerated()), id: \.offset) { _, note in
-                        Text(note).font(.subheadline).foregroundStyle(model.appearance.ink.opacity(0.86))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if service.canDownload {
-                        Button { service.download() } label: { Label("下载并校验安装包", systemImage: "arrow.down.circle") }
-                            .accessibilityIdentifier("updates.download")
-                    }
-                    if service.phase == .downloading {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ProgressView(value: service.progress)
-                            Text("\(ByteCountFormatter.string(fromByteCount: service.receivedBytes, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(manifest.size), countStyle: .file))")
-                                .font(.caption).foregroundStyle(model.appearance.muted)
-                        }
-                        Button("取消下载", role: .cancel) { service.cancel() }
-                            .accessibilityIdentifier("updates.cancel")
-                    }
-                    if let file = service.verifiedFile {
-                        Label("大小与 SHA-256 校验通过", systemImage: "checkmark.shield.fill").foregroundStyle(model.appearance.accent)
-                        Button { sharing = UpdateShareItem(file: file) } label: { Label("导出安装包", systemImage: "square.and.arrow.up") }
-                            .accessibilityIdentifier("updates.export")
-                        Button("清理已下载的安装包", role: .destructive) { service.discardFile() }
-                    }
-                    Text(installHint)
+            if service.hasPendingUpdate {
+                VStack(alignment: .leading, spacing: 10) {
+                    UpdateMetaRows()
+                    Text("点击「查看更新」查看更新内容并立即更新。")
                         .font(.system(size: 12))
                         .foregroundStyle(model.appearance.muted)
-                        .padding(.top, 2)
                 }
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
     }
+}
 
-    private var installHint: String {
-        #if targetEnvironment(macCatalyst)
-        return "下载并通过 SHA-256 校验后会自动覆盖安装并重启；自动安装失败时可导出安装包手动处理。"
-        #else
-        return "此安装包未签名，导出后自行处理。"
-        #endif
-    }
+/// 菜单栏「检查更新…」弹层：窗口内独立卡片，内容可滚动，不穿透到后方视频。
+struct UpdatesModalOverlay: View {
+    let onClose: () -> Void
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var service = UpdateService.shared
 
-    private func updateRow(_ title: String, _ value: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title).font(.subheadline).foregroundStyle(model.appearance.muted)
-            Text(value).font(.subheadline).foregroundStyle(model.appearance.ink)
-            Spacer(minLength: 0)
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black.opacity(0.35).ignoresSafeArea()
+                    .contentShape(Rectangle())
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Text("检查更新")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(model.appearance.ink)
+                        Spacer(minLength: 8)
+                        Button("完成", action: onClose)
+                            .buttonStyle(CompactSecondaryButtonStyle(stroke: model.appearance.accent, foreground: model.appearance.accent))
+                            .accessibilityIdentifier("updates.modal.close")
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    Divider().overlay(model.appearance.separator)
+                    ScrollView {
+                        UpdateInlineSettingsView()
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 16)
+                    }
+                }
+                .frame(width: min(500, geo.size.width - 48))
+                .frame(maxHeight: max(240, geo.size.height - 48), alignment: .top)
+                .background(model.appearance.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(model.appearance.separator, lineWidth: 1))
+                .shadow(color: .black.opacity(0.30), radius: 26, y: 10)
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                if service.showsDetail { UpdateDetailOverlay() }
+            }
         }
     }
 }

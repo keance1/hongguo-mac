@@ -44,20 +44,13 @@ final class AppModalCoordinator {
 
     func showUpdates() {
         guard updatesVC == nil, let model, let library, let top = topController() else { return }
-        let root = NavigationStack {
-            UpdateView()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { AppModalCoordinator.shared.dismissUpdates() }
-                    }
-                }
-        }
-        .environmentObject(model)
-        .environmentObject(library)
-        .frame(width: 420, height: 520)
+        let root = UpdatesModalOverlay(onClose: { [weak self] in self?.dismissUpdates() })
+            .environmentObject(model)
+            .environmentObject(library)
         let host = UIHostingController(rootView: root)
-        host.modalPresentationStyle = .formSheet
-        host.preferredContentSize = CGSize(width: 420, height: 520)
+        host.view.backgroundColor = .clear
+        host.modalPresentationStyle = .overFullScreen
+        host.modalTransitionStyle = .crossDissolve
         updatesVC = host
         top.present(host, animated: true)
     }
@@ -244,7 +237,6 @@ private struct AboutCard: View {
     @EnvironmentObject private var model: AppModel
     let onClose: () -> Void
     @ObservedObject private var updates = UpdateService.shared
-    @State private var sharing: UpdateShareItem?
 
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0" }
     private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
@@ -266,9 +258,7 @@ private struct AboutCard: View {
     private var primaryTitle: String {
         switch updates.phase {
         case .checking: return "检查中…"
-        case .available: return "下载并校验"
-        case .downloading: return "取消下载"
-        case .ready: return "导出安装包"
+        case .available, .downloading, .ready: return "查看更新"
         default: return "检查更新"
         }
     }
@@ -276,9 +266,7 @@ private struct AboutCard: View {
     private func primaryAction() {
         switch updates.phase {
         case .checking: break
-        case .available: updates.download()
-        case .downloading: updates.cancel()
-        case .ready: if let file = updates.verifiedFile { sharing = UpdateShareItem(file: file) }
+        case .available, .downloading, .ready: updates.presentDetail()
         default: updates.check()
         }
     }
@@ -357,18 +345,19 @@ private struct AboutCard: View {
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: .black.opacity(0.26), radius: 24, y: 10)
         .padding(20)
-        .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
     }
 }
 
 private struct AboutOverlay: View {
     let onClose: () -> Void
+    @ObservedObject private var updates = UpdateService.shared
 
     var body: some View {
         ZStack {
             Color.black.opacity(0.35).ignoresSafeArea()
                 .onTapGesture(perform: onClose)
             AboutCard(onClose: onClose)
+            if updates.showsDetail { UpdateDetailOverlay() }
         }
     }
 }
@@ -692,7 +681,7 @@ private struct LaunchUpdatePrompt: ViewModifier {
     @EnvironmentObject private var model: AppModel
     let deferred: Bool
     @State private var release: UpdateManifest?
-    @State private var sheetVisible = false
+    @ObservedObject private var service = UpdateService.shared
 
     private var alertVisible: Binding<Bool> {
         Binding(get: { release != nil && !deferred }, set: { if !$0 { release = nil } })
@@ -704,13 +693,12 @@ private struct LaunchUpdatePrompt: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("发现新版本", isPresented: alertVisible, presenting: release) { manifest in
-                Button("查看更新") { release = nil; sheetVisible = true }
+                Button("查看更新") { release = nil; UpdateService.shared.presentDetail() }
                 Button("忽略此版本") { UpdateService.shared.ignore(manifest); release = nil }
                 Button("稍后", role: .cancel) { release = nil }
             } message: { manifest in Text(summary(manifest)) }
-            .sheet(isPresented: $sheetVisible) {
-                NavigationStack { UpdateView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { sheetVisible = false } } } }
-                    .environmentObject(model)
+            .overlay {
+                if service.showsDetail { UpdateDetailOverlay() }
             }
             .task {
                 // Delay automatic launch update check so cold-start feed and preview playback get full network priority.
