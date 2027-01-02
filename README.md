@@ -46,8 +46,8 @@ xcodebuild -project Hongguo.xcodeproj -scheme Hongguo -configuration Release \
   -destination 'platform=macOS,arch=arm64,variant=Mac Catalyst' \
   -derivedDataPath /tmp/hg_dd ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
   'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox' build
-cp -R /tmp/hg_dd/Build/Products/Release-maccatalyst/Hongguo.app /Applications/
-open /Applications/Hongguo.app
+cp -R "/tmp/hg_dd/Build/Products/Release-maccatalyst/有个果.app" /Applications/
+open "/Applications/有个果.app"
 ```
 
 `-disable-sandbox` 只在沙盒受限环境里编译 Swift 宏插件时才需要，普通终端可去掉。首次打开可能需要「右键 → 打开」。版本号、build 与更新说明统一在 `Configuration/Release.json` 维护，工程由 `scripts/generate_project.py` 生成。
@@ -188,7 +188,7 @@ bash scripts/test-progressive-live.sh --live
 
 ## 发布
 
-发布流程见 [RELEASING.md](RELEASING.md)。Mac 分支产物为 `Hongguo-macOS-<version>-<build>.zip` 与 `.dmg`（ad hoc 签名，未公证），更新清单为 `distribution/update.json`；不提供 iOS 无签名 IPA 与全能签软件源。
+发布流程见 [RELEASING.md](RELEASING.md)。Mac 分支产物为 `yougeguo-macOS-<version>-<build>.zip` 与 `.dmg`（ad hoc 签名，未公证；应用名「有个果」，应用包 `有个果.app`，可执行文件 `yougeguo`），更新清单为 `distribution/update.json`；不提供 iOS 无签名 IPA 与全能签软件源。
 
 ## 开源与来源
 

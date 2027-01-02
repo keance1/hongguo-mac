@@ -1,19 +1,17 @@
 {
-  "version": "0.3.1",
-  "build": 49,
+  "version": "0.3.2",
+  "build": 50,
   "minimumOSVersion": "14.0",
   "releaseNotes": [
-    "「我的」页未登录时标题右侧新增「登录」按钮，点击弹出同窗口登录卡片（手机验证码 / 扫码登录），登录成功自动关闭。",
-    "修复点击菜单栏「关于」崩溃的问题。",
-    "移除首次启动的界面风格选择页（外观保留浅色 / 深色与自定义主题色）。",
-    "Mac 版应用内更新改为自动覆盖安装：下载并通过 SHA-256 校验后自动替换应用并重启（自本版起生效）。"
+    "应用更名为「有个果」：应用包为 有个果.app，可执行文件与英文文件名改为 yougeguo（安装包为 yougeguo-macOS-0.3.2-50.*）。",
+    "Mac 版应用内更新改为自动覆盖安装：下载并通过 SHA-256 校验后自动替换应用并重启（旧版更新到 0.3.2 后生效）。"
   ],
-  "publishedAt": "2027-01-02T17:46:34Z",
-  "downloadURL": "https://github.com/keance1/hongguo-mac/releases/download/v0.3.1/Hongguo-macOS-0.3.1-49.zip",
-  "sha256": "c27a5048ebb4916cb1d94805c1a877cc12754d9f66877d304729d217188d4340",
-  "size": 8127465,
+  "publishedAt": "2027-01-02T17:54:46Z",
+  "downloadURL": "https://github.com/keance1/hongguo-mac/releases/download/v0.3.2/yougeguo-macOS-0.3.2-50.zip",
+  "sha256": "dfcb71f5d3aec1fa9375c1697e98192ea2873aa41536101e1142808bcc42d78e",
+  "size": 8139835,
   "mirrors": {
-    "gh-proxy": "https://gh-proxy.com/https://github.com/keance1/hongguo-mac/releases/download/v0.3.1/Hongguo-macOS-0.3.1-49.zip",
-    "ghfast": "https://ghfast.top/https://github.com/keance1/hongguo-mac/releases/download/v0.3.1/Hongguo-macOS-0.3.1-49.zip"
+    "gh-proxy": "https://gh-proxy.com/https://github.com/keance1/hongguo-mac/releases/download/v0.3.2/yougeguo-macOS-0.3.2-50.zip",
+    "ghfast": "https://ghfast.top/https://github.com/keance1/hongguo-mac/releases/download/v0.3.2/yougeguo-macOS-0.3.2-50.zip"
   }
 }

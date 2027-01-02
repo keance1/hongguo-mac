@@ -33,7 +33,7 @@ for paths, phase, builds in [(sources, 'source', source_builds), (resources, 're
 
 product, products, group, source_phase, resource_phase, framework_phase, target, proj = [uid(x) for x in
     ('product', 'products', 'group', 'sources', 'resources', 'frameworks', 'target', 'project')]
-objects[product] = '{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hongguo.app; sourceTree = BUILT_PRODUCTS_DIR; }'
+objects[product] = '{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "有个果.app"; sourceTree = BUILT_PRODUCTS_DIR; }'
 objects[products] = f'{{isa = PBXGroup; children = ({product},); name = Products; sourceTree = "<group>"; }}'
 objects[group] = f'{{isa = PBXGroup; children = ({",".join(file_refs + [products])},); sourceTree = "<group>"; }}'
 objects[source_phase] = f'{{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(source_builds)},); runOnlyForDeploymentPostprocessing = 0; }}'
@@ -46,7 +46,7 @@ for config in ('Debug', 'Release'):
     project_configs.append(pc); target_configs.append(tc)
     objects[pc] = '{isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = ' + release['minimumOSVersion'] + '; SDKROOT = iphoneos; }; name = ' + config + '; }'
     settings = {
-        'PRODUCT_NAME': 'Hongguo', 'PRODUCT_BUNDLE_IDENTIFIER': 'com.ooiua.hongguo.ios',
+        'PRODUCT_NAME': '有个果', 'EXECUTABLE_NAME': 'yougeguo', 'PRODUCT_BUNDLE_IDENTIFIER': 'com.ooiua.hongguo.ios',
         'INFOPLIST_FILE': 'Configuration/Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO',
         'CURRENT_PROJECT_VERSION': str(release['build']), 'MARKETING_VERSION': release['version'],
         'CODE_SIGNING_ALLOWED': 'NO', 'CODE_SIGNING_REQUIRED': 'NO', 'CODE_SIGN_IDENTITY': '',
@@ -73,8 +73,8 @@ schemes = project / 'xcshareddata' / 'xcschemes'
 schemes.mkdir(parents=True, exist_ok=True)
 (schemes / 'Hongguo.xcscheme').write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2700" version="1.3">
- <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Hongguo.app" BlueprintName="Hongguo" ReferencedContainer="container:Hongguo.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction>
- <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Hongguo.app" BlueprintName="Hongguo" ReferencedContainer="container:Hongguo.xcodeproj"/></BuildableProductRunnable></LaunchAction>
+ <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="有个果.app" BlueprintName="Hongguo" ReferencedContainer="container:Hongguo.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction>
+ <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="有个果.app" BlueprintName="Hongguo" ReferencedContainer="container:Hongguo.xcodeproj"/></BuildableProductRunnable></LaunchAction>
  <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"/>
  <AnalyzeAction buildConfiguration="Debug"/><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/>
 </Scheme>''')
